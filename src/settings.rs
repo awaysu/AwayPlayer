@@ -1,0 +1,204 @@
+use std::path::PathBuf;
+
+#[derive(Clone)]
+pub struct Settings {
+    // General
+    pub remember_window: bool,
+    pub win: Option<(i32, i32, i32, i32)>,
+    pub win_max: bool,
+    pub remember_folder: bool,
+    pub last_folder: String,
+    pub show_recent: bool,
+    pub recent: Vec<String>,
+    pub single_instance: bool,
+    pub tray: bool,
+    pub lang_zh: bool,
+    // Playback
+    pub autoplay_next: bool,
+    pub folder_playlist: bool,
+    pub repeat: bool,
+    pub resume: bool,
+    pub precise_seek: bool,
+    // Video
+    pub hwdec: bool,
+    pub deinterlace: bool,
+    // Audio
+    pub remember_volume: bool,
+    pub volume: i32,
+    pub normalize: bool,
+    // Subtitle
+    pub sub_auto: bool,
+    pub sub_size: i32,
+    pub sub_lang: String,
+    // View
+    pub show_panel: bool,
+    pub show_status: bool,
+    pub on_top: bool,
+}
+
+fn default_zh() -> bool {
+    // LANG_CHINESE primary language id = 0x04
+    unsafe { (windows_sys::Win32::Globalization::GetUserDefaultUILanguage() & 0x3FF) == 0x04 }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            remember_window: true,
+            win: None,
+            win_max: false,
+            remember_folder: true,
+            last_folder: String::new(),
+            show_recent: true,
+            recent: Vec::new(),
+            single_instance: false,
+            tray: false,
+            lang_zh: default_zh(),
+            autoplay_next: true,
+            folder_playlist: true,
+            repeat: false,
+            resume: true,
+            precise_seek: true,
+            hwdec: true,
+            deinterlace: false,
+            remember_volume: true,
+            volume: 80,
+            normalize: false,
+            sub_auto: true,
+            sub_size: 46,
+            sub_lang: "zh-TW,chi,zho,zh,eng,en".into(),
+            show_panel: true,
+            show_status: true,
+            on_top: false,
+        }
+    }
+}
+
+pub fn data_dir() -> PathBuf {
+    let base = std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
+    let d = base.join("AwayMPEG");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+fn b(v: &str) -> bool {
+    v == "1" || v.eq_ignore_ascii_case("true")
+}
+
+impl Settings {
+    pub fn path() -> PathBuf {
+        data_dir().join("AwayMPEG.ini")
+    }
+
+    pub fn load() -> Settings {
+        let mut s = Settings::default();
+        let Ok(text) = std::fs::read_to_string(Self::path()) else { return s };
+        let mut win = [None; 4];
+        let mut recent: Vec<(usize, String)> = Vec::new();
+        for line in text.lines() {
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let (k, v) = (k.trim(), v.trim());
+            match k {
+                "remember_window" => s.remember_window = b(v),
+                "win_x" => win[0] = v.parse().ok(),
+                "win_y" => win[1] = v.parse().ok(),
+                "win_w" => win[2] = v.parse().ok(),
+                "win_h" => win[3] = v.parse().ok(),
+                "win_max" => s.win_max = b(v),
+                "remember_folder" => s.remember_folder = b(v),
+                "last_folder" => s.last_folder = v.to_string(),
+                "show_recent" => s.show_recent = b(v),
+                "single_instance" => s.single_instance = b(v),
+                "tray" => s.tray = b(v),
+                "lang" => s.lang_zh = v == "zh",
+                "autoplay_next" => s.autoplay_next = b(v),
+                "folder_playlist" => s.folder_playlist = b(v),
+                "repeat" => s.repeat = b(v),
+                "resume" => s.resume = b(v),
+                "precise_seek" => s.precise_seek = b(v),
+                "hwdec" => s.hwdec = b(v),
+                "deinterlace" => s.deinterlace = b(v),
+                "remember_volume" => s.remember_volume = b(v),
+                "volume" => s.volume = v.parse().unwrap_or(80).clamp(0, 100),
+                "normalize" => s.normalize = b(v),
+                "sub_auto" => s.sub_auto = b(v),
+                "sub_size" => s.sub_size = v.parse().unwrap_or(46).clamp(10, 120),
+                "sub_lang" => s.sub_lang = v.to_string(),
+                "show_panel" => s.show_panel = b(v),
+                "show_status" => s.show_status = b(v),
+                "on_top" => s.on_top = b(v),
+                _ => {
+                    if let Some(n) = k.strip_prefix("recent") {
+                        if let Ok(i) = n.parse::<usize>() {
+                            if !v.is_empty() {
+                                recent.push((i, v.to_string()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let [Some(x), Some(y), Some(w), Some(h)] = win {
+            if w > 100 && h > 100 {
+                s.win = Some((x, y, w, h));
+            }
+        }
+        recent.sort_by_key(|r| r.0);
+        s.recent = recent.into_iter().map(|r| r.1).take(10).collect();
+        if !s.remember_volume {
+            s.volume = 80;
+        }
+        s
+    }
+
+    pub fn save(&self) {
+        let bl = |v: bool| if v { "1" } else { "0" };
+        let mut o = String::from("; AwayMPEG Player settings\r\n");
+        let mut kv = |k: &str, v: &str| {
+            o.push_str(k);
+            o.push('=');
+            o.push_str(v);
+            o.push_str("\r\n");
+        };
+        kv("remember_window", bl(self.remember_window));
+        if let Some((x, y, w, h)) = self.win {
+            kv("win_x", &x.to_string());
+            kv("win_y", &y.to_string());
+            kv("win_w", &w.to_string());
+            kv("win_h", &h.to_string());
+        }
+        kv("win_max", bl(self.win_max));
+        kv("remember_folder", bl(self.remember_folder));
+        kv("last_folder", if self.remember_folder { &self.last_folder } else { "" });
+        kv("show_recent", bl(self.show_recent));
+        kv("single_instance", bl(self.single_instance));
+        kv("tray", bl(self.tray));
+        kv("lang", if self.lang_zh { "zh" } else { "en" });
+        kv("autoplay_next", bl(self.autoplay_next));
+        kv("folder_playlist", bl(self.folder_playlist));
+        kv("repeat", bl(self.repeat));
+        kv("resume", bl(self.resume));
+        kv("precise_seek", bl(self.precise_seek));
+        kv("hwdec", bl(self.hwdec));
+        kv("deinterlace", bl(self.deinterlace));
+        kv("remember_volume", bl(self.remember_volume));
+        kv("volume", &self.volume.to_string());
+        kv("normalize", bl(self.normalize));
+        kv("sub_auto", bl(self.sub_auto));
+        kv("sub_size", &self.sub_size.to_string());
+        kv("sub_lang", &self.sub_lang);
+        kv("show_panel", bl(self.show_panel));
+        kv("show_status", bl(self.show_status));
+        kv("on_top", bl(self.on_top));
+        for (i, r) in self.recent.iter().enumerate() {
+            kv(&format!("recent{i}"), r);
+        }
+        let _ = std::fs::write(Self::path(), o);
+    }
+
+    pub fn add_recent(&mut self, p: &str) {
+        self.recent.retain(|r| !r.eq_ignore_ascii_case(p));
+        self.recent.insert(0, p.to_string());
+        self.recent.truncate(10);
+    }
+}

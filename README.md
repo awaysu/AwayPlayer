@@ -1,0 +1,63 @@
+# AwayMPEG Player
+
+1997 年 Windows 95 風格的 MPEG／VCD 播放器，以 Rust + Win32 GDI 自繪介面，播放核心為 libmpv（FFmpeg，支援硬體解碼）。
+
+## 建置與執行
+
+1. 下載 libmpv：到 [shinchiro/mpv-winbuild-cmake Releases](https://github.com/shinchiro/mpv-winbuild-cmake/releases) 下載 `mpv-dev-x86_64-*.7z`，解壓後把 `libmpv-2.dll` 放到 `lib\libmpv-2.dll`（檔案超過 100 MB，所以沒有放進這個 repo）。
+2. 建置：
+
+```
+cargo build --release
+target\release\awaympeg.exe [影片檔或資料夾]
+```
+
+`lib\libmpv-2.dll` 會在建置時自動複製到 `target\<profile>\`。發佈時請把 `awaympeg.exe` 與 `libmpv-2.dll` 放在同一個資料夾。
+
+## 快速鍵
+
+| 動作 | 倒轉 | 快轉 |
+|---|---|---|
+| 5 秒 | ← | → |
+| 30 秒 | Ctrl+← | Ctrl+→ 或 7 |
+| 1 分鐘 | Alt+← | Alt+→ 或 8 |
+| 10 分鐘 | Ctrl+Alt+← | Ctrl+Alt+→ 或 9 |
+
+| 鍵 | 功能 |
+|---|---|
+| Space | 播放／暫停 |
+| S | 停止 |
+| PgUp / PgDn | 上一個／下一個 |
+| ↑ / ↓、滑鼠滾輪 | 音量 |
+| M | 靜音 |
+| Alt+Enter、Enter、F、F11、雙擊畫面 | 全螢幕（Esc 離開） |
+| Alt+1 / Alt+2 / Alt+3 | 影片 50% / 100% / 200% |
+| Ctrl+O / Ctrl+Shift+O / Ctrl+U | 開啟檔案／資料夾／網址 |
+| Ctrl+W | 關閉檔案 |
+| L（或 Ctrl+L） | 開關播放清單（單擊項目或在清單內按 ↑↓ 即播放，可拖曳上下邊緣調整高度；全螢幕時固定在右側，影片自動縮小不被遮住） |
+| 全螢幕時滑鼠移到畫面最右邊 | 顯示播放清單，滑鼠離開後自動隱藏；按清單標題列的釘子按鈕可固定不隱藏 |
+| 全螢幕時滑鼠移到畫面最下面 | 顯示半透明進度列與「離開全螢幕」按鈕，滑鼠離開後隱藏 |
+| 全螢幕且顯示播放清單時 ↑ / ↓ | 播放上一個／下一個影片（其他情況為音量） |
+| Ctrl+I | 媒體資訊 |
+| Ctrl+E / Ctrl+P | 影像設定／偏好設定 |
+| Ctrl+T | 永遠在最上層 |
+| Ctrl+1 / Ctrl+2 | 顯示／隱藏控制面板、狀態列 |
+| Ctrl+- / Ctrl+= | 音訊延遲 −/+100 ms |
+| Z / X | 字幕延遲 −/+100 ms |
+| F1 | 關於 |
+
+## 程式結構
+
+| 檔案 | 內容 |
+|---|---|
+| `src/app.rs` | 主視窗、版面配置、選單內容、快速鍵、mpv 事件與播放指令 |
+| `src/panel.rs` | 控制面板：LCD 顯示器、進度列、按鈕、音量、Tooltip |
+| `src/menu.rs` | 自繪 Win95 選單（選單列、子選單、鍵盤操作） |
+| `src/dialog.rs` | 自繪對話框元件（按鈕、核取方塊、選項按鈕、分頁、滑桿、清單） |
+| `src/dialogs.rs` | 開啟檔案／網址、偏好設定、影像設定、媒體資訊、關於 |
+| `src/playlist.rs` | 播放清單視窗 |
+| `src/gfx.rs`、`src/icons.rs` | 立體邊框、像素圖示、七段數字與點陣字 |
+| `src/mpv.rs` | libmpv 動態載入綁定 |
+| `src/settings.rs` | 設定檔 `%APPDATA%\AwayMPEG\AwayMPEG.ini` |
+
+「編輯模式」按鈕目前保留，尚未實作。
