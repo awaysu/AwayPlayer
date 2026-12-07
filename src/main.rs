@@ -13,6 +13,7 @@ mod osd;
 mod panel;
 mod playlist;
 mod settings;
+mod update;
 mod util;
 
 fn main() {

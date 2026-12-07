@@ -152,15 +152,27 @@ pub fn open_url() {
 
 pub fn about() {
     unsafe {
-        let mut d = Dialog::new(tr("About AwayMPEG Player", "關於 AwayMPEG Player"), 330, 178);
+        const GITHUB: u32 = 10;
+        const UPDATE: u32 = 11;
+        let mut d = Dialog::new(tr("About AwayMPEG Player", "關於 AwayMPEG Player"), 360, 214);
         d.pixmap(icons::APP, 2, 14, 14);
-        d.label(0, "AwayMPEG Player", 64, 14, 250, 16);
-        d.label(0, &format!("{} {}", tr("Version", "版本"), env!("CARGO_PKG_VERSION")), 64, 32, 250, 16);
-        d.label(0, tr("Author: Awaysu", "作者：Awaysu"), 64, 50, 250, 16);
-        d.label(0, tr("Retro MPEG / VCD style media player.", "復古 MPEG / VCD 風格媒體播放器。"), 64, 68, 250, 16);
-        d.label(0, tr("Playback engine: libmpv (FFmpeg)", "播放核心：libmpv (FFmpeg)"), 64, 86, 250, 16);
-        d.group("", 10, 108, 310, 4);
-        d.button(ID_OK, tr("OK", "確定"), 245, 122, 75, 23, true);
+        d.label(0, "AwayMPEG Player", 64, 14, 280, 16);
+        d.label(0, &format!("{} {}", tr("Version", "版本"), crate::update::VERSION), 64, 32, 280, 16);
+        d.label(0, tr("Author: Awaysu", "作者：Awaysu"), 64, 50, 280, 16);
+        d.label(0, "Copyright © 2026 Awaysu. All rights reserved.", 64, 68, 280, 16);
+        d.label(0, crate::update::REPO_URL, 64, 86, 280, 16);
+        d.label(0, tr("Retro MPEG / VCD style media player.", "復古 MPEG / VCD 風格媒體播放器。"), 64, 110, 280, 16);
+        d.label(0, tr("Playback engine: libmpv (FFmpeg)", "播放核心：libmpv (FFmpeg)"), 64, 128, 280, 16);
+        d.group("", 10, 150, 340, 4);
+        d.button(GITHUB, "&GitHub...", 10, 164, 84, 23, false);
+        d.button(UPDATE, tr("Check for &Updates...", "檢查更新(&U)..."), 100, 164, 120, 23, false);
+        d.button(ID_OK, tr("OK", "確定"), 275, 164, 75, 23, true);
+        d.on(|d, e| match e {
+            Ev::Click(GITHUB) => crate::update::open_url(crate::update::REPO_URL),
+            Ev::Click(UPDATE) => crate::update::check(true),
+            Ev::Click(id) => d.close(id),
+            _ => {}
+        });
         modal(d);
     }
 }
@@ -295,6 +307,7 @@ unsafe fn apply_prefs(d: &Dialog, assoc: bool) {
     c.remember_folder = d.checked(102);
     c.show_recent = d.checked(103);
     c.single_instance = d.checked(104);
+    c.check_update = d.checked(108);
     c.tray = d.checked(105);
     c.autoplay_next = d.checked(201);
     c.folder_playlist = d.checked(202);
@@ -364,6 +377,7 @@ pub fn preferences() {
         d.group("語言 / Language", x, 158, 380, 64);
         d.radio(106, 1, "中文 (繁體)", x + 14, 178, 160, c.lang_zh);
         d.radio(107, 1, "English", x + 14, 198, 160, !c.lang_zh);
+        d.check(108, tr("Check for updates at startup", "啟動時自動檢查更新"), x, 232, w, c.check_update);
 
         d.page(Some(1));
         d.check(201, tr("Automatically play the next file", "自動播放下一個檔案"), x, 38, w, c.autoplay_next);

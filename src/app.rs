@@ -33,6 +33,7 @@ pub const TIP_CLASS: &str = "AwayMPEG.Tip";
 pub const WM_MPV: u32 = WM_APP + 1;
 pub const WM_TRAY: u32 = WM_APP + 2;
 pub const WM_CTXMENU: u32 = WM_APP + 3;
+pub const WM_UPDATE: u32 = WM_APP + 4;
 const TIMER_UI: usize = 1;
 const COPYDATA_OPEN: usize = 0x4157_4159;
 
@@ -78,6 +79,8 @@ pub mod id {
     pub const PREFS: u32 = 431;
     pub const SUB_OFF: u32 = 499;
     pub const ABOUT: u32 = 500;
+    pub const CHECK_UPDATE: u32 = 501;
+    pub const HOMEPAGE: u32 = 502;
     pub const TRAY_RESTORE: u32 = 600;
     pub const AUDIO_TRACK0: u32 = 1100;
     pub const SUB_TRACK0: u32 = 1200;
@@ -1268,7 +1271,12 @@ impl App {
                     MItem::cmd(tr("&Preferences...", "偏好設定(&P)..."), "Ctrl+P", id::PREFS),
                 ]
             }
-            _ => vec![MItem::cmd(tr("&About AwayMPEG Player...", "關於 AwayMPEG Player(&A)..."), "F1", id::ABOUT)],
+            _ => vec![
+                MItem::cmd(tr("&Check for Updates...", "檢查更新(&C)..."), "", id::CHECK_UPDATE),
+                MItem::cmd(tr("AwayMPEG Player on &GitHub", "GitHub 專案頁面(&G)"), "", id::HOMEPAGE),
+                MItem::Sep,
+                MItem::cmd(tr("&About AwayMPEG Player...", "關於 AwayMPEG Player(&A)..."), "F1", id::ABOUT),
+            ],
         }
     }
 
@@ -1329,6 +1337,8 @@ impl App {
             id::VIDEO_SETTINGS => dialogs::video_settings(),
             id::PREFS => dialogs::preferences(),
             id::ABOUT => dialogs::about(),
+            id::CHECK_UPDATE => crate::update::check(true),
+            id::HOMEPAGE => crate::update::open_url(crate::update::REPO_URL),
             id::SUB_OFF => {
                 if let Some(m) = self.m() {
                     m.set_str("sid", "no");
@@ -1875,6 +1885,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             0
         }
+        WM_UPDATE => {
+            crate::update::on_result(wp, lp);
+            0
+        }
         WM_MPV => {
             a.on_mpv();
             0
@@ -2198,6 +2212,9 @@ pub fn run() {
             a.show_load_error();
         }
         SetTimer(hwnd, TIMER_UI, 100, None);
+        if a.cfg.check_update {
+            crate::update::check(false); // background, never delays playback
+        }
         if !args.is_empty() {
             app().open_paths(args);
         }

@@ -61,3 +61,17 @@ target\release\awaympeg.exe [影片檔或資料夾]
 | `src/settings.rs` | 設定檔 `%APPDATA%\AwayMPEG\AwayMPEG.ini` |
 
 「編輯模式」按鈕目前保留，尚未實作。
+
+## 檢查更新
+
+「說明 → 檢查更新」或「關於」視窗中的「檢查更新」按鈕，會向 GitHub 查詢本專案最新的 [Release](https://github.com/awaysu/AwayPlayer/releases)，與目前版本（`Cargo.toml` 的 `version`）比較；有新版本時可直接開啟下載頁面。程式啟動時也會在背景自動檢查（可在「偏好設定 → 一般」關閉），只有發現新版本時才會提示，全螢幕播放中不會打擾。
+
+發佈新版本時：先更新 `Cargo.toml` 的 `version`，再建立名稱為 `v<版本>`（例如 `v1.0.1`）的 GitHub Release，附上 `awaympeg.exe` 與 `libmpv-2.dll`。
+
+## 作者與版權
+
+作者：Awaysu（<https://github.com/awaysu>）
+
+Copyright © 2026 Awaysu. All rights reserved.
+
+播放核心 libmpv／FFmpeg 為其各自作者所有，依其授權條款（LGPL／GPL）散布。

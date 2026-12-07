@@ -11,6 +11,7 @@ pub struct Settings {
     pub show_recent: bool,
     pub recent: Vec<String>,
     pub single_instance: bool,
+    pub check_update: bool,
     pub tray: bool,
     pub lang_zh: bool,
     // Playback
@@ -52,6 +53,7 @@ impl Default for Settings {
             show_recent: true,
             recent: Vec::new(),
             single_instance: false,
+            check_update: true,
             tray: false,
             lang_zh: default_zh(),
             autoplay_next: true,
@@ -109,6 +111,7 @@ impl Settings {
                 "last_folder" => s.last_folder = v.to_string(),
                 "show_recent" => s.show_recent = b(v),
                 "single_instance" => s.single_instance = b(v),
+                "check_update" => s.check_update = b(v),
                 "tray" => s.tray = b(v),
                 "lang" => s.lang_zh = v == "zh",
                 "autoplay_next" => s.autoplay_next = b(v),
@@ -172,6 +175,7 @@ impl Settings {
         kv("last_folder", if self.remember_folder { &self.last_folder } else { "" });
         kv("show_recent", bl(self.show_recent));
         kv("single_instance", bl(self.single_instance));
+        kv("check_update", bl(self.check_update));
         kv("tray", bl(self.tray));
         kv("lang", if self.lang_zh { "zh" } else { "en" });
         kv("autoplay_next", bl(self.autoplay_next));
