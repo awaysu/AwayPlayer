@@ -1,4 +1,4 @@
-//! The VCD-style control panel: LCD display, seek bar, buttons, volume slider + level meter.
+//! The VCD-style control panel: LCD display, seek bar, buttons, volume slider.
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
@@ -16,16 +16,19 @@ use crate::icons;
 use crate::util::*;
 
 pub const CLASS: &str = "AwayMPEG.Panel";
-pub const NBTN: usize = 9;
+pub const NBTN: usize = 12;
 const B_OPEN: usize = 0;
 const B_PREV: usize = 1;
 const B_PLAY: usize = 2;
 const B_PAUSE: usize = 3;
 const B_STOP: usize = 4;
 const B_NEXT: usize = 5;
-const B_FULL: usize = 6;
-const B_EDIT: usize = 7;
-const B_LIST: usize = 8;
+const B_SNAP: usize = 6;
+const B_ZOOM: usize = 7;
+const B_SR: usize = 8;
+const B_FULL: usize = 9;
+const B_EDIT: usize = 10;
+const B_LIST: usize = 11;
 
 pub struct PL {
     pub lcd: RECT,
@@ -34,7 +37,6 @@ pub struct PL {
     pub btns: [RECT; NBTN],
     pub spk: RECT,
     pub vtrack: RECT,
-    pub vmeter: RECT,
     pub bottom: i32,
 }
 
@@ -55,7 +57,7 @@ pub fn layout(w: i32) -> PL {
     let mut btns = [empty(); NBTN];
     let mut x = pad;
     for i in 0..NBTN {
-        if i == B_PREV || i == B_FULL {
+        if i == B_PREV || i == B_SNAP {
             x += p(8);
         }
         let (ww, yy, hh) = if i == B_PLAY { (p(40), row, rowh) } else { (bw, by, bh) };
@@ -67,22 +69,21 @@ pub fn layout(w: i32) -> PL {
     }
     let last = btns[NBTN - 1].right;
     // volume group (right aligned)
-    let vmeter = rc(w - pad - p(36), row + (rowh - p(18)) / 2, w - pad, row + (rowh - p(18)) / 2 + p(18));
-    let mut vw = p(72);
+    let mut vw = p(144);
     let min_left = last + p(12);
     let spk_w = p(20);
-    let mut vleft = vmeter.left - p(6) - vw;
+    let mut vleft = w - pad - vw;
     if vleft - spk_w - p(4) < min_left {
-        vw = (vmeter.left - p(6) - (min_left + spk_w + p(4))).max(0);
-        vleft = vmeter.left - p(6) - vw;
+        vw = (w - pad - (min_left + spk_w + p(4))).max(0);
+        vleft = w - pad - vw;
     }
-    let (spk, vtrack, vmeter) = if vw < p(30) {
-        (empty(), empty(), empty())
+    let (spk, vtrack) = if vw < p(30) {
+        (empty(), empty())
     } else {
         let cy = row + rowh / 2;
-        (rc(vleft - p(4) - spk_w, cy - p(9), vleft - p(4), cy + p(9)), rc(vleft, cy - p(9), vleft + vw, cy + p(9)), vmeter)
+        (rc(vleft - p(4) - spk_w, cy - p(9), vleft - p(4), cy + p(9)), rc(vleft, cy - p(9), vleft + vw, cy + p(9)))
     };
-    PL { lcd, seek, track, btns, spk, vtrack, vmeter, bottom: row + rowh + pad }
+    PL { lcd, seek, track, btns, spk, vtrack, bottom: row + rowh + pad }
 }
 
 pub fn height() -> i32 {
@@ -139,6 +140,9 @@ fn btn_icon(i: usize) -> &'static [&'static str] {
         B_PAUSE => icons::PAUSE,
         B_STOP => icons::STOP,
         B_NEXT => icons::NEXT,
+        B_SNAP => icons::CAMERA,
+        B_ZOOM => icons::ZOOM,
+        B_SR => icons::SR,
         B_FULL => icons::FULL,
         B_LIST => icons::LIST,
         _ => icons::EDIT,
@@ -152,13 +156,16 @@ pub fn btn_tip(i: usize) -> &'static str {
         B_PAUSE => tr("Pause (Space)", "暫停 (Space)"),
         B_STOP => tr("Stop (S)", "停止 (S)"),
         B_NEXT => tr("Next (PgDn)", "下一個 (PgDn)"),
+        B_SNAP => tr("Snapshot: save the current frame", "截圖：儲存目前畫面"),
+        B_ZOOM => tr("Zoom: pick an area of the picture", "放大：選取畫面範圍"),
+        B_SR => crate::sr::tip(),
         B_FULL => tr("Fullscreen (Alt+Enter)", "全螢幕 (Alt+Enter)"),
         B_LIST => tr("Playlist (L)", "播放清單 (L)"),
-        _ => tr("Edit Mode (coming soon)", "編輯模式 (尚未開放)"),
+        _ => tr("Edit Mode: sort files into folders 1-6", "編輯模式：把檔案分類到 1~6 資料夾"),
     }
 }
 fn btn_enabled(i: usize) -> bool {
-    i != B_EDIT
+    (i != B_SNAP || crate::zoom::available()) && (i != B_ZOOM || crate::zoom::available() || crate::zoom::active())
 }
 fn btn_toggled(i: usize) -> bool {
     let a = app();
@@ -166,8 +173,11 @@ fn btn_toggled(i: usize) -> bool {
         B_PLAY => a.loaded && !a.paused && !a.stopped && !a.eof,
         B_PAUSE => a.loaded && a.paused && !a.stopped && !a.eof,
         B_STOP => a.loaded && a.stopped,
+        B_ZOOM => crate::zoom::active(),
+        B_SR => a.cfg.super_res,
         B_FULL => a.fullscreen,
-        B_LIST => !a.playlist_wnd.is_null(),
+        B_EDIT => crate::playlist::edit_open(),
+        B_LIST => crate::playlist::is_open() && !a.edit_mode,
         _ => false,
     }
 }
@@ -181,7 +191,11 @@ unsafe fn click(i: usize) {
         B_PAUSE => a.pause(),
         B_STOP => a.stop(),
         B_NEXT => a.next(),
+        B_SNAP => dialogs::snapshot(),
+        B_ZOOM => crate::zoom::toggle(),
+        B_SR => crate::sr::toggle(),
         B_FULL => a.toggle_fullscreen(),
+        B_EDIT => crate::playlist::toggle_edit(),
         B_LIST => crate::playlist::toggle(),
         _ => {}
     }
@@ -264,21 +278,6 @@ unsafe fn paint(hdc: HDC, w: i32, h: i32) {
             pressed(dc, &vt, k);
         } else {
             raised(dc, &vt, k);
-        }
-        // level meter
-        sunken(dc, &pl.vmeter, k);
-        let mi = deflate(&pl.vmeter, 2 * k);
-        fill(dc, &mi, LCD_BG);
-        let n = 10;
-        let pad = k;
-        let bw = ((rw(&mi) - pad * 2 - (n - 1) * k) / n).max(1);
-        let lit = if a.muted { 0 } else { ((a.volume + 5.0) / 10.0).floor() as i32 };
-        let full_h = rh(&mi) - 2 * pad;
-        for i in 0..n {
-            let bh = (full_h * (i + 3) / (n + 2)).max(k);
-            let x = mi.left + pad + i * (bw + k);
-            let y = mi.bottom - pad - bh;
-            fillr(dc, x, y, x + bw, mi.bottom - pad, if i < lit { LCD_FG } else { LCD_MID });
         }
     }
     b.finish();
@@ -454,15 +453,10 @@ pub unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
                 }
             } else if !is_empty(&pl.spk) && pt_in(&pl.spk, x, y) {
                 a.toggle_mute();
-            } else if !is_empty(&pl.vtrack) && (pt_in(&pl.vtrack, x, y) || pt_in(&pl.vmeter, x, y)) {
+            } else if !is_empty(&pl.vtrack) && pt_in(&pl.vtrack, x, y) {
                 a.vol_drag = true;
                 SetCapture(hwnd);
-                if pt_in(&pl.vmeter, x, y) {
-                    let f = (x - pl.vmeter.left) as f64 / rw(&pl.vmeter).max(1) as f64;
-                    a.set_volume((f * 10.0).ceil() * 10.0);
-                } else {
-                    a.set_volume(vol_v(&pl, x));
-                }
+                a.set_volume(vol_v(&pl, x));
             }
             0
         }

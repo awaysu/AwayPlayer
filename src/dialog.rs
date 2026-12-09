@@ -1,5 +1,5 @@
 //! A tiny custom-drawn Windows 95 dialog toolkit (buttons, check boxes, radio buttons,
-//! tab pages, sliders, list boxes and native classic edit boxes).
+//! tab pages, sliders, list boxes, drop-down lists and native classic edit boxes).
 #![allow(dead_code)]
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::*;
@@ -31,6 +31,8 @@ pub enum Kind {
     Tabs { labels: Vec<String>, sel: usize },
     Pixmap { rows: &'static [&'static str], scale: i32 },
     List { items: Vec<String>, sel: Option<usize>, top: usize, cur: Option<usize> },
+    /// drop-down list: a field showing the chosen entry, opening a popup list (fires Ev::Change)
+    Combo { items: Vec<String>, sel: Option<usize> },
 }
 
 pub struct W {
@@ -84,6 +86,8 @@ pub struct Dialog {
     pub click_activates: bool,
     /// pinned in place (fullscreen playlist): no moving/resizing, never takes activation
     pub pinned: bool,
+    /// arrow keys are never used by the widgets and go to the main window (edit mode)
+    pub forward_arrows: bool,
     /// edge drag in progress: (edge hit code, start cursor y, start window rect)
     size_drag: Option<(u32, i32, RECT)>,
 }
@@ -117,6 +121,7 @@ impl Dialog {
             extra_h: 0,
             click_activates: false,
             pinned: false,
+            forward_arrows: false,
             size_drag: None,
         })
     }
@@ -164,6 +169,51 @@ impl Dialog {
     }
     pub fn list(&mut self, id: u32, x: i32, y: i32, w: i32, h: i32) -> &mut W {
         self.add(id, Kind::List { items: Vec::new(), sel: None, top: 0, cur: None }, x, y, w, h, "")
+    }
+
+    pub fn combo(&mut self, id: u32, x: i32, y: i32, w: i32, h: i32) -> &mut W {
+        self.add(id, Kind::Combo { items: Vec::new(), sel: None }, x, y, w, h, "")
+    }
+    pub fn set_combo(&mut self, id: u32, new_items: Vec<String>, new_sel: Option<usize>) {
+        if let Some(i) = self.find(id) {
+            if let Kind::Combo { items, sel } = &mut self.ws[i].kind {
+                *sel = new_sel.filter(|&s| s < new_items.len());
+                *items = new_items;
+            }
+            self.inv();
+        }
+    }
+    pub fn combo_sel(&self, id: u32) -> Option<usize> {
+        match self.find(id).map(|i| &self.ws[i].kind) {
+            Some(Kind::Combo { sel, .. }) => *sel,
+            _ => None,
+        }
+    }
+    /// Open the popup list of a drop-down below it; a pick fires Ev::Change.
+    unsafe fn drop_down(&mut self, i: usize) {
+        let r = self.px_rect(i);
+        let Kind::Combo { items, sel } = &self.ws[i].kind else { return };
+        if items.is_empty() {
+            return;
+        }
+        let mi: Vec<crate::menu::MItem> =
+            items.iter().enumerate().map(|(n, t)| crate::menu::MItem::cmd(&t.replace('&', "&&"), "", n as u32 + 1).radio(*sel == Some(n))).collect();
+        let mut pt = POINT { x: r.left, y: r.bottom };
+        ClientToScreen(self.hwnd, &mut pt);
+        // the popup closes as soon as its owner is not the active window: a pinned window
+        // (playlist beside a maximized / fullscreen player) never activates, so the popup
+        // must belong to the window that is active, normally the player
+        let active = GetActiveWindow();
+        let owner = if active.is_null() { self.hwnd } else { active };
+        let pick = crate::menu::run(owner, None, Some(pt), &|_| mi.clone(), &|_| {});
+        if let Some(c) = pick {
+            let id = self.ws[i].id;
+            if let Kind::Combo { sel, .. } = &mut self.ws[i].kind {
+                *sel = Some(c as usize - 1);
+            }
+            self.inv();
+            self.fire(Ev::Change(id));
+        }
     }
 
     fn find(&self, id: u32) -> Option<usize> {
@@ -262,6 +312,22 @@ impl Dialog {
             self.inv();
         }
     }
+    /// Scroll a list so that a row (e.g. the playing entry) is visible.
+    pub fn list_show(&mut self, id: u32, row: usize) {
+        if let Some(i) = self.find(id) {
+            let (_, _, vis, _) = self.list_metrics(i);
+            if let Kind::List { top, items, .. } = &mut self.ws[i].kind {
+                if row < items.len() {
+                    if row < *top {
+                        *top = row;
+                    } else if row >= *top + vis {
+                        *top = row + 1 - vis;
+                    }
+                }
+            }
+            self.inv();
+        }
+    }
     pub fn close(&mut self, result: u32) {
         self.result = result;
         self.done = true;
@@ -345,7 +411,7 @@ impl Dialog {
             && self.ws[i].enabled
             && matches!(
                 self.ws[i].kind,
-                Kind::Button { .. } | Kind::Check(_) | Kind::Radio(..) | Kind::Slider { .. } | Kind::Edit { .. } | Kind::Tabs { .. } | Kind::List { .. }
+                Kind::Button { .. } | Kind::Check(_) | Kind::Radio(..) | Kind::Slider { .. } | Kind::Edit { .. } | Kind::Tabs { .. } | Kind::List { .. } | Kind::Combo { .. }
             )
     }
     unsafe fn tab_rects(&self, i: usize, dc: HDC) -> Vec<RECT> {
@@ -536,6 +602,7 @@ impl Dialog {
                 }
                 false
             }
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if self.forward_arrows => false,
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT => {
                 let Some(f) = self.focus else { return false };
                 let d: i32 = if vk == VK_LEFT || vk == VK_UP { -1 } else { 1 };
@@ -551,6 +618,22 @@ impl Dialog {
                         }
                         true
                     }
+                    Kind::Combo { items, sel } => {
+                        if vk == VK_DOWN && GetKeyState(VK_MENU as i32) < 0 {
+                            self.drop_down(f);
+                            return true;
+                        }
+                        if items.is_empty() {
+                            return true;
+                        }
+                        let next = (sel.map(|s| s as i32).unwrap_or(-1) + d).clamp(0, items.len() as i32 - 1) as usize;
+                        if Some(next) != *sel {
+                            *sel = Some(next);
+                            self.inv();
+                            self.fire(Ev::Change(id));
+                        }
+                        true
+                    }
                     Kind::Tabs { labels, sel } => {
                         let n = labels.len() as i32;
                         *sel = (*sel as i32 + d).rem_euclid(n) as usize;
@@ -559,6 +642,8 @@ impl Dialog {
                         self.fire(Ev::Change(id));
                         true
                     }
+                    // Left / Right stay player shortcuts (seek) even when a list has focus
+                    Kind::List { .. } if vk == VK_LEFT || vk == VK_RIGHT => false,
                     Kind::List { items, sel, cur, .. } => {
                         if items.is_empty() {
                             return true;
@@ -579,9 +664,37 @@ impl Dialog {
                     _ => false,
                 }
             }
+            // modal dialogs: a letter / digit presses the button with that mnemonic (&Y, &N ...)
+            _ if self.modal && ((0x30..=0x39).contains(&vk) || (0x41..=0x5A).contains(&vk)) => {
+                let key = (vk as u8 as char).to_ascii_lowercase();
+                let hit = (0..self.ws.len()).find(|&i| {
+                    matches!(self.ws[i].kind, Kind::Button { .. }) && self.ws[i].enabled && self.visible(i) && mnemonic_of(&self.ws[i].text) == Some(key)
+                });
+                match hit {
+                    Some(i) => {
+                        self.click(i);
+                        true
+                    }
+                    None => false,
+                }
+            }
             _ => false,
         }
     }
+}
+
+/// The character after a single '&' in a label, lower-cased.
+fn mnemonic_of(t: &str) -> Option<char> {
+    let mut it = t.chars();
+    while let Some(c) = it.next() {
+        if c == '&' {
+            match it.next() {
+                Some('&') | None => continue,
+                Some(m) => return Some(m.to_ascii_lowercase()),
+            }
+        }
+    }
+    None
 }
 
 pub unsafe fn register(hinst: HINSTANCE) {
@@ -685,6 +798,18 @@ pub unsafe fn run_modal(owner: HWND, d: Box<Dialog>) -> Box<Dialog> {
         DispatchMessageW(&msg);
     }
     EnableWindow(owner, 1);
+    // keep what was typed: edit boxes die with the window, text_of() reads the copy afterwards
+    let dd = &mut *p;
+    for i in 0..dd.ws.len() {
+        if let Kind::Edit { hwnd: eh, .. } = dd.ws[i].kind {
+            if !eh.is_null() {
+                dd.ws[i].text = dd.text_of(dd.ws[i].id);
+            }
+        }
+        if let Kind::Edit { hwnd: eh, .. } = &mut dd.ws[i].kind {
+            *eh = null_mut();
+        }
+    }
     let hwnd = (*p).hwnd;
     if !hwnd.is_null() {
         SetActiveWindow(owner);
@@ -980,6 +1105,11 @@ unsafe fn mouse_down(d: &mut Dialog, x: i32, y: i32, dbl: bool) {
                 SetFocus(*hwnd);
                 return;
             }
+            Kind::Combo { .. } => {
+                d.set_focus(Some(i));
+                d.drop_down(i);
+                return;
+            }
             _ => {}
         }
     }
@@ -1228,6 +1358,31 @@ unsafe fn paint(d: &Dialog, hdc: HDC) {
                 fill(dc, &r, WHITE);
                 sunken(dc, &r, k);
             }
+            Kind::Combo { items, sel } => {
+                fill(dc, &r, if w.enabled { WHITE } else { FACE });
+                sunken(dc, &r, k);
+                let inner = deflate(&r, 2 * k);
+                let bw = a.px(16).min(rw(&inner));
+                let btn = rc(inner.right - bw, inner.top, inner.right, inner.bottom);
+                fill(dc, &btn, FACE);
+                raised(dc, &btn, k);
+                pixmap_center(dc, icons::ARROW_DOWN, &btn, k, w.enabled, 0);
+                let field = rc(inner.left + k, inner.top + k, btn.left - k, inner.bottom - k);
+                let t = sel.and_then(|s| items.get(s)).cloned().unwrap_or_default();
+                let fmt = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_PATH_ELLIPSIS;
+                let tr_ = rc(field.left + a.px(2), field.top, field.right - a.px(1), field.bottom);
+                if focused && w.enabled {
+                    fill(dc, &field, NAVY);
+                    text(dc, &t, &tr_, fmt, WHITE);
+                    SetTextColor(dc, WHITE);
+                    SetBkColor(dc, NAVY);
+                    DrawFocusRect(dc, &field);
+                } else if w.enabled {
+                    text(dc, &t, &tr_, fmt, BLACK);
+                } else {
+                    text_embossed(dc, &t, &tr_, fmt, k);
+                }
+            }
             Kind::Tabs { labels, sel } => {
                 let trs = d.tab_rects(i, dc);
                 let th = a.px(18);
@@ -1317,6 +1472,22 @@ unsafe fn paint(d: &Dialog, hdc: HDC) {
     }
     SelectObject(dc, old);
     b.finish();
+}
+
+/// Retro question box with Yes / No (keys Y / N, Enter = Yes, Esc = No); true for Yes.
+pub unsafe fn confirm(owner: HWND, title: &str, msg: &str) -> bool {
+    let lines = msg.lines().count().max(1) as i32;
+    let h = (24 + lines * 14 + 44).max(96);
+    let mut d = Dialog::new(title, 320, h);
+    d.pixmap(icons::APP, 2, 14, 14);
+    d.label(0, msg, 56, 16, 250, lines * 14 + 10);
+    d.button(ID_OK, crate::i18n::tr("&Yes", "是(&Y)"), 320 / 2 - 80, h - 32, 75, 23, true);
+    d.button(ID_CANCEL, crate::i18n::tr("&No", "否(&N)"), 320 / 2 + 5, h - 32, 75, 23, false);
+    let a = app();
+    a.modal += 1;
+    let d = run_modal(owner, d);
+    app().modal -= 1;
+    d.result == ID_OK
 }
 
 /// Simple retro message box with an OK button.

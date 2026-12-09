@@ -35,6 +35,16 @@ pub struct Settings {
     pub show_panel: bool,
     pub show_status: bool,
     pub on_top: bool,
+    /// playlist pin: in maximized / fullscreen the video shrinks to make room for the playlist
+    pub playlist_pin: bool,
+    /// folder the last snapshot was saved to
+    pub snap_folder: String,
+    /// edit mode: folder names of the six categories
+    pub edit_names: [String; 6],
+    /// folders of recently played files (edit mode drop-down)
+    pub recent_dirs: Vec<String>,
+    /// super resolution upscaling (this session only: never saved, starts off)
+    pub super_res: bool,
 }
 
 fn default_zh() -> bool {
@@ -72,9 +82,16 @@ impl Default for Settings {
             show_panel: true,
             show_status: true,
             on_top: false,
+            playlist_pin: false,
+            snap_folder: String::new(),
+            edit_names: std::array::from_fn(|i| (i + 1).to_string()),
+            recent_dirs: Vec::new(),
+            super_res: false,
         }
     }
 }
+
+const RECENT_DIRS: usize = 15;
 
 pub fn data_dir() -> PathBuf {
     let base = std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
@@ -97,6 +114,7 @@ impl Settings {
         let Ok(text) = std::fs::read_to_string(Self::path()) else { return s };
         let mut win = [None; 4];
         let mut recent: Vec<(usize, String)> = Vec::new();
+        let mut recent_dirs: Vec<(usize, String)> = Vec::new();
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             let (k, v) = (k.trim(), v.trim());
@@ -130,8 +148,22 @@ impl Settings {
                 "show_panel" => s.show_panel = b(v),
                 "show_status" => s.show_status = b(v),
                 "on_top" => s.on_top = b(v),
+                "playlist_pin" => s.playlist_pin = b(v),
+                "snap_folder" => s.snap_folder = v.to_string(),
                 _ => {
-                    if let Some(n) = k.strip_prefix("recent") {
+                    if let Some(n) = k.strip_prefix("edit_name") {
+                        if let Ok(i) = n.parse::<usize>() {
+                            if (1..=6).contains(&i) && !v.is_empty() {
+                                s.edit_names[i - 1] = v.to_string();
+                            }
+                        }
+                    } else if let Some(n) = k.strip_prefix("recent_dir") {
+                        if let Ok(i) = n.parse::<usize>() {
+                            if !v.is_empty() {
+                                recent_dirs.push((i, v.to_string()));
+                            }
+                        }
+                    } else if let Some(n) = k.strip_prefix("recent") {
                         if let Ok(i) = n.parse::<usize>() {
                             if !v.is_empty() {
                                 recent.push((i, v.to_string()));
@@ -148,6 +180,8 @@ impl Settings {
         }
         recent.sort_by_key(|r| r.0);
         s.recent = recent.into_iter().map(|r| r.1).take(10).collect();
+        recent_dirs.sort_by_key(|r| r.0);
+        s.recent_dirs = recent_dirs.into_iter().map(|r| r.1).take(RECENT_DIRS).collect();
         if !s.remember_volume {
             s.volume = 80;
         }
@@ -194,10 +228,27 @@ impl Settings {
         kv("show_panel", bl(self.show_panel));
         kv("show_status", bl(self.show_status));
         kv("on_top", bl(self.on_top));
+        kv("playlist_pin", bl(self.playlist_pin));
+        kv("snap_folder", &self.snap_folder);
         for (i, r) in self.recent.iter().enumerate() {
             kv(&format!("recent{i}"), r);
         }
+        for (i, n) in self.edit_names.iter().enumerate() {
+            kv(&format!("edit_name{}", i + 1), n);
+        }
+        for (i, r) in self.recent_dirs.iter().enumerate() {
+            kv(&format!("recent_dir{i}"), r);
+        }
         let _ = std::fs::write(Self::path(), o);
+    }
+
+    pub fn add_recent_dir(&mut self, d: &str) {
+        if d.is_empty() {
+            return;
+        }
+        self.recent_dirs.retain(|r| !r.eq_ignore_ascii_case(d));
+        self.recent_dirs.insert(0, d.to_string());
+        self.recent_dirs.truncate(RECENT_DIRS);
     }
 
     pub fn add_recent(&mut self, p: &str) {

@@ -125,7 +125,7 @@ pub fn load_subtitle() {
     }
 }
 
-unsafe fn modal(d: Box<Dialog>) -> Box<Dialog> {
+pub unsafe fn modal(d: Box<Dialog>) -> Box<Dialog> {
     let a = app();
     a.modal += 1;
     let r = dialog::run_modal(a.hwnd, d);
@@ -290,11 +290,11 @@ unsafe fn register_assoc(exts: &[&str]) -> bool {
     let mut ok = reg_set(HKEY_CURRENT_USER, &format!("Software\\Classes\\{prog}"), None, "AwayMPEG Media File");
     ok &= reg_set(HKEY_CURRENT_USER, &format!("Software\\Classes\\{prog}\\DefaultIcon"), None, &format!("{exe},0"));
     ok &= reg_set(HKEY_CURRENT_USER, &format!("Software\\Classes\\{prog}\\shell\\open\\command"), None, &cmd);
-    ok &= reg_set(HKEY_CURRENT_USER, "Software\\Classes\\Applications\\awaympeg.exe\\shell\\open\\command", None, &cmd);
-    reg_set(HKEY_CURRENT_USER, "Software\\Classes\\Applications\\awaympeg.exe", Some("FriendlyAppName"), "AwayMPEG Player");
+    ok &= reg_set(HKEY_CURRENT_USER, "Software\\Classes\\Applications\\AwayVideoPlayer.exe\\shell\\open\\command", None, &cmd);
+    reg_set(HKEY_CURRENT_USER, "Software\\Classes\\Applications\\AwayVideoPlayer.exe", Some("FriendlyAppName"), "AwayMPEG Player");
     for e in exts {
         ok &= reg_set(HKEY_CURRENT_USER, &format!("Software\\Classes\\.{e}\\OpenWithProgids"), Some(prog), "");
-        reg_set(HKEY_CURRENT_USER, &format!("Software\\Classes\\Applications\\awaympeg.exe\\SupportedTypes"), Some(&format!(".{e}")), "");
+        reg_set(HKEY_CURRENT_USER, &format!("Software\\Classes\\Applications\\AwayVideoPlayer.exe\\SupportedTypes"), Some(&format!(".{e}")), "");
     }
     SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, null(), null());
     ok
@@ -323,7 +323,7 @@ unsafe fn apply_prefs(d: &Dialog, assoc: bool) {
     c.sub_lang = d.text_of(504).trim().to_string();
     let c = c.clone();
     if let Some(m) = a.m() {
-        m.set_str("hwdec", if c.hwdec { "auto-safe" } else { "no" });
+        m.set_str("hwdec", crate::sr::hwdec_value());
         m.set_str("deinterlace", if c.deinterlace { "yes" } else { "no" });
         m.set_str("af", if c.normalize { "dynaudnorm" } else { "" });
         m.set_str("sub-auto", if c.sub_auto { "fuzzy" } else { "no" });
@@ -463,5 +463,90 @@ pub fn preferences() {
             _ => {}
         });
         modal(d);
+    }
+}
+
+/// The user's Pictures folder (default place for snapshots).
+unsafe fn pictures_dir() -> String {
+    let mut p: windows_sys::core::PWSTR = null_mut();
+    let mut out = String::new();
+    if SHGetKnownFolderPath(&FOLDERID_Pictures, 0, null_mut(), &mut p) == 0 && !p.is_null() {
+        let mut n = 0;
+        while *p.add(n) != 0 {
+            n += 1;
+        }
+        out = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+    }
+    if !p.is_null() {
+        CoTaskMemFree(p as *const _);
+    }
+    out
+}
+
+/// Snapshot button: grab the current frame (playback pauses meanwhile) and ask where to save it.
+pub fn snapshot() {
+    unsafe {
+        let a = app();
+        if !crate::zoom::available() || a.m().is_none() {
+            return;
+        }
+        // pause so the saved picture is the frame shown when the button was pressed
+        let resume = !a.paused && !a.stopped && !a.eof;
+        if let Some(m) = a.m() {
+            m.set_flag("pause", true);
+        }
+        let src = a.cur.and_then(|i| a.playlist.get(i)).map(|p| file_name(p)).unwrap_or_else(|| a.media_title.clone());
+        let stem = match src.rfind('.') {
+            Some(i) if i > 0 => &src[..i],
+            _ => src.as_str(),
+        };
+        let stem: String = stem.chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
+        let name = format!("{}_{}.png", if stem.is_empty() { "snapshot" } else { stem.as_str() }, fmt_time(a.time).replace(':', "-"));
+
+        let mut buf = vec![0u16; 4096];
+        let nw: Vec<u16> = name.encode_utf16().take(buf.len() - 1).collect();
+        buf[..nw.len()].copy_from_slice(&nw);
+        let filter: Vec<u16> = format!("{}\0*.png\0{}\0*.jpg;*.jpeg\0\0", tr("PNG Image (*.png)", "PNG 圖片 (*.png)"), tr("JPEG Image (*.jpg)", "JPEG 圖片 (*.jpg)")).encode_utf16().collect();
+        let dir = if a.cfg.snap_folder.is_empty() { pictures_dir() } else { a.cfg.snap_folder.clone() };
+        let dir_w = wz(&dir);
+        let title_w = wz(tr("Save Snapshot", "儲存截圖"));
+        let ext_w = wz("png");
+        let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+        ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        ofn.hwndOwner = a.hwnd;
+        ofn.lpstrFilter = filter.as_ptr();
+        ofn.nFilterIndex = 1;
+        ofn.lpstrFile = buf.as_mut_ptr();
+        ofn.nMaxFile = buf.len() as u32;
+        ofn.lpstrTitle = title_w.as_ptr();
+        ofn.lpstrDefExt = ext_w.as_ptr();
+        if !dir.is_empty() {
+            ofn.lpstrInitialDir = dir_w.as_ptr();
+        }
+        ofn.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_ENABLESIZING | OFN_NOCHANGEDIR;
+        a.modal += 1;
+        let ok = GetSaveFileNameW(&mut ofn) != 0;
+        a.modal -= 1;
+        let a = app();
+        if ok {
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            let mut path = String::from_utf16_lossy(&buf[..len]);
+            // the image format follows the extension; add one that matches the chosen type
+            if !matches!(ext_of(&path).as_str(), "png" | "jpg" | "jpeg") {
+                path.push_str(if ofn.nFilterIndex == 2 { ".jpg" } else { ".png" });
+            }
+            let r = a.m().map(|m| m.command(&["screenshot-to-file", &path, "subtitles"])).unwrap_or(-1);
+            if r < 0 {
+                dialog::msgbox(a.hwnd, tr("Snapshot", "截圖"), &format!("{}\n{}", tr("Could not save the snapshot:", "無法儲存截圖："), path));
+            } else {
+                a.cfg.snap_folder = parent_dir(&path);
+                a.lcd("SNAPSHOT SAVED");
+            }
+        }
+        if resume {
+            if let Some(m) = a.m() {
+                m.set_flag("pause", false);
+            }
+        }
     }
 }

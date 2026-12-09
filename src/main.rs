@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+#![allow(non_snake_case)] // the binary (and so the crate) is named AwayVideoPlayer
 //! AwayMPEG Player — a Windows 95 style MPEG / VCD player powered by libmpv.
 
 mod app;
@@ -13,8 +14,10 @@ mod osd;
 mod panel;
 mod playlist;
 mod settings;
+mod sr;
 mod update;
 mod util;
+mod zoom;
 
 fn main() {
     // write panics to %APPDATA%\AwayMPEG\crash.log (a GUI app has no console)

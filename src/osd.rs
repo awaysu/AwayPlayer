@@ -1,5 +1,5 @@
-//! Fullscreen on-screen bar: a semi-transparent seek bar plus an "exit fullscreen" button
-//! that appears while the mouse is at the bottom of the video and fades away when it leaves.
+//! Fullscreen on-screen bar: a semi-transparent seek bar plus snapshot / zoom / super
+//! resolution / "exit fullscreen" buttons that appear while the mouse is at the bottom of the video and fades away when it leaves.
 
 use std::ptr::{null, null_mut};
 use std::time::Instant;
@@ -18,8 +18,14 @@ pub const CLASS: &str = "AwayMPEG.FsBar";
 const ALPHA: u8 = 170;
 
 static mut HWND_BAR: HWND = null_mut();
-/// exit button state: 0 up, 1 held with the mouse inside, 2 held with the mouse outside
+/// held button: 0 none, else one of the BTN_* ids
 static mut BTN_DOWN: u8 = 0;
+/// the held button is under the mouse
+static mut BTN_INSIDE: bool = false;
+const BTN_SNAP: u8 = 1;
+const BTN_ZOOM: u8 = 2;
+const BTN_SR: u8 = 3;
+const BTN_EXIT: u8 = 4;
 
 pub unsafe fn create(owner: HWND, hinst: HINSTANCE) {
     HWND_BAR = CreateWindowExW(
@@ -47,19 +53,62 @@ fn bar_h() -> i32 {
 struct L {
     time: RECT,
     track: RECT,
-    btn: RECT,
+    /// snapshot, zoom, super resolution, exit fullscreen (left to right, at the right end)
+    btns: [RECT; 4],
+}
+
+impl L {
+    fn hit(&self, x: i32, y: i32) -> u8 {
+        self.btns.iter().position(|r| pt_in(r, x, y)).map(|i| i as u8 + 1).unwrap_or(0)
+    }
+    fn rect(&self, id: u8) -> &RECT {
+        &self.btns[id as usize - 1]
+    }
+}
+
+fn btn_icon(id: u8) -> &'static [&'static str] {
+    match id {
+        BTN_SNAP => icons::CAMERA,
+        BTN_ZOOM => icons::ZOOM,
+        BTN_SR => icons::SR,
+        _ => icons::EXIT_FULL,
+    }
+}
+
+fn btn_enabled(id: u8) -> bool {
+    match id {
+        BTN_SNAP => crate::zoom::available(),
+        BTN_ZOOM => crate::zoom::available() || crate::zoom::active(),
+        _ => true,
+    }
+}
+
+/// zoom and super resolution stay pressed while they are on
+fn btn_on(id: u8) -> bool {
+    match id {
+        BTN_ZOOM => crate::zoom::active(),
+        BTN_SR => app().cfg.super_res,
+        _ => false,
+    }
 }
 
 fn layout(w: i32, h: i32) -> L {
     let a = app();
     let p = |v| a.px(v);
     let bs = h - p(10);
-    let btn = rc(w - p(8) - bs, (h - bs) / 2, w - p(8), (h - bs) / 2 + bs);
+    let top = (h - bs) / 2;
+    let mut btns = [empty(); 4];
+    let mut right = w - p(8);
+    for i in (0..4).rev() {
+        btns[i] = rc(right - bs, top, right, top + bs);
+        // a wider gap separates "exit fullscreen" from the other three
+        right = btns[i].left - if i == BTN_EXIT as usize - 1 { p(10) } else { p(4) };
+    }
     let tw = p(150);
     let time = rc(p(10), 0, p(10) + tw, h);
     let cy = h / 2;
-    let track = rc(time.right + p(8), cy - p(5), btn.left - p(14), cy + p(5));
-    L { time, track, btn }
+    let track = rc(time.right + p(8), cy - p(5), btns[0].left - p(14), cy + p(5));
+    L { time, track, btns }
 }
 
 fn thumb_w() -> i32 {
@@ -113,7 +162,7 @@ pub unsafe fn update(cur: POINT) {
     let fg = GetForegroundWindow();
     let ours = fg == a.hwnd || (!fg.is_null() && fg == a.playlist_wnd);
     let zone = rc(bar.left, bar.top - a.px(12), bar.right, bar.bottom);
-    let want = busy || (ours && a.modal == 0 && a.menu_open.is_none() && pt_in(&zone, cur.x, cur.y));
+    let want = busy || (!crate::zoom::dragging() && ours && a.modal == 0 && a.menu_open.is_none() && pt_in(&zone, cur.x, cur.y));
     if want {
         SetWindowPos(HWND_BAR, HWND_TOP, bar.left, bar.top, rw(&bar), h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         InvalidateRect(HWND_BAR, null(), 0);
@@ -158,16 +207,20 @@ unsafe fn paint(hwnd: HWND, hdc: HDC) {
         }
     }
 
-    // exit fullscreen button
-    let down = BTN_DOWN == 1;
-    fill(dc, &l.btn, FACE);
-    if down {
-        pressed(dc, &l.btn, k);
-    } else {
-        raised(dc, &l.btn, k);
-    }
+    // buttons
     let ik = (a.s * 1.6).floor().max(1.0) as i32;
-    pixmap_center(dc, icons::EXIT_FULL, &l.btn, ik, true, if down { k } else { 0 });
+    for id in 1..=4u8 {
+        let r = l.rect(id);
+        let held = BTN_DOWN == id && BTN_INSIDE;
+        let down = held || btn_on(id);
+        fill(dc, r, FACE);
+        if down {
+            pressed(dc, r, k);
+        } else {
+            raised(dc, r, k);
+        }
+        pixmap_center(dc, btn_icon(id), r, ik, btn_enabled(id), if down { k } else { 0 });
+    }
     b.finish();
 }
 
@@ -190,9 +243,13 @@ pub unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let (x, y) = (x_of(lp), y_of(lp));
             let l = client_layout(hwnd);
-            if pt_in(&l.btn, x, y) {
-                BTN_DOWN = 1;
-                SetCapture(hwnd);
+            let id = l.hit(x, y);
+            if id != 0 {
+                if btn_enabled(id) {
+                    BTN_DOWN = id;
+                    BTN_INSIDE = true;
+                    SetCapture(hwnd);
+                }
             } else if x >= l.track.left - a.px(4) && x <= l.track.right + a.px(4) && a.loaded && a.dur > 0.0 {
                 let t = t_of_x(&l, x, a.dur);
                 a.seek_drag = Some(t);
@@ -207,7 +264,7 @@ pub unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let (x, y) = (x_of(lp), y_of(lp));
             let l = client_layout(hwnd);
             if BTN_DOWN != 0 {
-                BTN_DOWN = if pt_in(&l.btn, x, y) { 1 } else { 2 };
+                BTN_INSIDE = pt_in(l.rect(BTN_DOWN), x, y);
                 InvalidateRect(hwnd, null(), 0);
             } else if a.seek_drag.is_some() && GetCapture() == hwnd {
                 let t = t_of_x(&l, x, a.dur);
@@ -224,11 +281,19 @@ pub unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let (x, y) = (x_of(lp), y_of(lp));
             let l = client_layout(hwnd);
             if BTN_DOWN != 0 {
+                let id = BTN_DOWN;
                 BTN_DOWN = 0;
                 ReleaseCapture();
-                if pt_in(&l.btn, x, y) {
-                    ShowWindow(hwnd, SW_HIDE);
-                    a.toggle_fullscreen();
+                if pt_in(l.rect(id), x, y) {
+                    match id {
+                        BTN_SNAP => crate::dialogs::snapshot(),
+                        BTN_ZOOM => crate::zoom::toggle(),
+                        BTN_SR => crate::sr::toggle(),
+                        _ => {
+                            ShowWindow(hwnd, SW_HIDE);
+                            a.toggle_fullscreen();
+                        }
+                    }
                 }
             } else if let Some(t) = a.seek_drag.take() {
                 ReleaseCapture();

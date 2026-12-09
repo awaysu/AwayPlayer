@@ -173,8 +173,8 @@ pub struct App {
     pub fs_panel: bool,
     /// playlist was revealed by the right screen edge in fullscreen (auto-hides)
     pub fs_auto_playlist: bool,
-    /// playlist pin button: an edge-revealed playlist stays after the mouse leaves
-    pub playlist_pin: bool,
+    /// the playlist was last placed inside the video area (maximized / fullscreen)
+    pub playlist_inside: bool,
     pub active: bool,
     pub menu_open: Option<usize>,
     pub cap_down: Option<usize>,
@@ -197,6 +197,12 @@ pub struct App {
     pub tip_text: String,
 
     pub playlist_wnd: HWND,
+    /// the playlist window is (or opens) in edit mode
+    pub edit_mode: bool,
+    /// edit mode: file path -> category 1..=6 it will be moved to
+    pub tags: std::collections::HashMap<String, u8>,
+    /// edit mode view: 0 untagged (original folder), 1..=6 a category, 7 everything
+    pub edit_view: u8,
     pub modal: u32,
 }
 
@@ -259,7 +265,7 @@ impl App {
             fs_style: 0,
             fs_panel: false,
             fs_auto_playlist: false,
-            playlist_pin: false,
+            playlist_inside: false,
             active: true,
             menu_open: None,
             cap_down: None,
@@ -279,6 +285,9 @@ impl App {
             tip_shown: false,
             tip_text: String::new(),
             playlist_wnd: null_mut(),
+            edit_mode: false,
+            tags: std::collections::HashMap::new(),
+            edit_view: 0,
             modal: 0,
         }
     }
@@ -334,6 +343,17 @@ impl App {
         unsafe { IsZoomed(self.hwnd) != 0 }
     }
 
+    /// Width taken from the video by a pinned playlist (maximized / fullscreen only);
+    /// an unpinned playlist floats over the video instead.
+    pub fn playlist_room(&self, client_w: i32) -> i32 {
+        if self.playlist_wnd.is_null() || !self.cfg.playlist_pin || !(self.fullscreen || self.maximized()) {
+            return 0;
+        }
+        let mut pr = empty();
+        unsafe { GetWindowRect(self.playlist_wnd, &mut pr) };
+        rw(&pr).min(client_w / 2)
+    }
+
     pub fn layout(&self) -> Layout {
         let mut c = empty();
         unsafe { GetClientRect(self.hwnd, &mut c) };
@@ -341,13 +361,8 @@ impl App {
         if self.fullscreen {
             let ph = if self.fs_panel { panel::height() } else { 0 };
             l.panel = rc(0, c.bottom - ph, c.right, c.bottom);
-            // an open playlist sits at the right; the video shrinks to the left so nothing is covered
-            let mut pw = 0;
-            if !self.playlist_wnd.is_null() {
-                let mut pr = empty();
-                unsafe { GetWindowRect(self.playlist_wnd, &mut pr) };
-                pw = rw(&pr).min(c.right / 2);
-            }
+            // a pinned playlist sits at the right; the video shrinks to the left so nothing is covered
+            let pw = self.playlist_room(c.right);
             l.video = rc(0, 0, c.right - pw, c.bottom - ph);
             l.video_outer = l.video;
             return l;
@@ -369,7 +384,8 @@ impl App {
             l.panel = rc(inner.left, b - panel::height(), inner.right, b);
             b = l.panel.top;
         }
-        l.video_outer = rc(inner.left, y, inner.right, b.max(y + 4 * self.k));
+        let pw = self.playlist_room(rw(&inner));
+        l.video_outer = rc(inner.left, y, inner.right - pw, b.max(y + 4 * self.k));
         l.video = deflate(&l.video_outer, 2 * self.k);
         l
     }
@@ -447,9 +463,10 @@ impl App {
         }
         InvalidateRect(self.hwnd, null(), 0);
         self.inv_panel();
-        if self.fullscreen {
+        if self.fullscreen || self.maximized() || self.playlist_inside {
             playlist::reposition();
         }
+        crate::zoom::relayout();
     }
 
     // ------------------------------------------------------------ mpv
@@ -501,6 +518,7 @@ impl App {
             ("watch-later-directory", watch.to_string_lossy().into_owned()),
             ("watch-later-options", "start".into()),
             ("audio-display", "no".into()),
+            ("screenshot-jpeg-quality", "95".into()),
             ("demuxer-max-back-bytes", "20MiB".into()),
         ];
         for (k, v) in &opts {
@@ -544,6 +562,9 @@ impl App {
         }
         m.set_wakeup(wakeup, self.hwnd as *mut c_void);
         self.mpv = Some(m);
+        if self.cfg.super_res {
+            crate::sr::apply();
+        }
     }
 
     pub fn m(&self) -> Option<&Mpv> {
@@ -645,6 +666,9 @@ impl App {
             pid::WIDTH => self.vw = f(&v) as i64,
             pid::HEIGHT => {
                 self.vh = f(&v) as i64;
+                if self.cfg.super_res {
+                    crate::sr::apply(); // the upscale factor follows the video height
+                }
                 self.inv_panel();
             }
             pid::DWIDTH => self.dw = f(&v) as i64,
@@ -683,6 +707,9 @@ impl App {
         self.last_sec = -1;
         if let Some(p) = self.cur.and_then(|i| self.playlist.get(i)).cloned() {
             self.cfg.add_recent(&p);
+            if !is_url(&p) {
+                self.cfg.add_recent_dir(&parent_dir(&p));
+            }
         }
         self.update_title();
         playlist::refresh();
@@ -1039,7 +1066,7 @@ impl App {
         }
         if !self.fullscreen && self.fs_auto_playlist {
             self.fs_auto_playlist = false;
-            playlist::toggle(); // the edge-revealed playlist belongs to fullscreen only
+            playlist::close(); // the edge-revealed playlist belongs to fullscreen only
         }
         self.apply_layout();
         playlist::reposition();
@@ -1053,7 +1080,13 @@ impl App {
         if IsZoomed(self.hwnd) != 0 {
             ShowWindow(self.hwnd, SW_RESTORE);
         }
-        let (vw, vh) = if self.dw > 0 && self.dh > 0 { (self.dw, self.dh) } else { (self.vw, self.vh) };
+        // display aspect from dwidth/dheight, size from the decoded height
+        // (dwidth/dheight are the filtered size, which super resolution enlarges)
+        let (vw, vh) = if self.dw > 0 && self.dh > 0 && self.vh > 0 {
+            ((self.vh as f64 * self.dw as f64 / self.dh as f64).round() as i64, self.vh)
+        } else {
+            (self.vw, self.vh)
+        };
         if vw <= 0 || vh <= 0 {
             return;
         }
@@ -1162,11 +1195,11 @@ impl App {
                 let seek_lbl = [
                     (tr("Seek Backward 5s", "倒退 5 秒"), "←"),
                     (tr("Seek Forward 5s", "快進 5 秒"), "→"),
-                    (tr("Seek Backward 30s", "倒退 30 秒"), "Ctrl+←"),
+                    (tr("Seek Backward 30s", "倒退 30 秒"), "Ctrl+←, 1"),
                     (tr("Seek Forward 30s", "快進 30 秒"), "Ctrl+→, 7"),
-                    (tr("Seek Backward 1m", "倒退 1 分鐘"), "Alt+←"),
+                    (tr("Seek Backward 1m", "倒退 1 分鐘"), "Alt+←, 2"),
                     (tr("Seek Forward 1m", "快進 1 分鐘"), "Alt+→, 8"),
-                    (tr("Seek Backward 10m", "倒退 10 分鐘"), "Ctrl+Alt+←"),
+                    (tr("Seek Backward 10m", "倒退 10 分鐘"), "Ctrl+Alt+←, 3"),
                     (tr("Seek Forward 10m", "快進 10 分鐘"), "Ctrl+Alt+→, 9"),
                 ];
                 let speeds = SPEEDS
@@ -1218,7 +1251,7 @@ impl App {
                     MItem::cmd(tr("&Control Panel", "控制面板(&C)"), "Ctrl+1", id::PANEL).check(c.show_panel),
                     MItem::cmd(tr("&Status Bar", "狀態列(&S)"), "Ctrl+2", id::STATUS).check(c.show_status),
                     MItem::Sep,
-                    MItem::cmd(tr("&Playlist", "播放清單(&P)"), "L", id::PLAYLIST).check(!self.playlist_wnd.is_null()),
+                    MItem::cmd(tr("&Playlist", "播放清單(&P)"), "L", id::PLAYLIST).check(playlist::is_open() && !self.edit_mode),
                     MItem::cmd(tr("Media &Information...", "媒體資訊(&I)..."), "Ctrl+I", id::INFO).enabled(has),
                 ]
             }
@@ -1636,6 +1669,13 @@ impl App {
             0x37 | VK_NUMPAD7 if !alt && !ctrl => self.seek_rel(30.0),
             0x38 | VK_NUMPAD8 if !alt && !ctrl => self.seek_rel(60.0),
             0x39 | VK_NUMPAD9 if !alt && !ctrl => self.seek_rel(600.0),
+            // edit mode: 1-6 (top row or keypad) records the file for that category
+            0x31..=0x36 if !alt && !ctrl && playlist::edit_open() => playlist::assign((vk - 0x30) as u8),
+            VK_NUMPAD1..=VK_NUMPAD6 if !alt && !ctrl && playlist::edit_open() => playlist::assign((vk - VK_NUMPAD0) as u8),
+            // 1 / 2 / 3 rewind 30 s / 1 min / 10 min (mirror of 7 / 8 / 9)
+            0x31 | VK_NUMPAD1 if !alt && !ctrl => self.seek_rel(-30.0),
+            0x32 | VK_NUMPAD2 if !alt && !ctrl => self.seek_rel(-60.0),
+            0x33 | VK_NUMPAD3 if !alt && !ctrl => self.seek_rel(-600.0),
             0x31 if alt => self.size_video(0.5),
             0x32 if alt => self.size_video(1.0),
             0x33 if alt => self.size_video(2.0),
@@ -1646,6 +1686,9 @@ impl App {
             VK_MEDIA_STOP => self.stop(),
             VK_MEDIA_NEXT_TRACK | VK_NEXT => self.next(),
             VK_MEDIA_PREV_TRACK | VK_PRIOR => self.prev(),
+            // edit mode: Up/Down switch to the previous/next file of the shown list
+            VK_UP if !alt && playlist::edit_open() => playlist::step(-1),
+            VK_DOWN if !alt && playlist::edit_open() => playlist::step(1),
             // fullscreen with the playlist shown: Up/Down switch to the previous/next entry
             VK_UP if !alt && self.fullscreen && !self.playlist_wnd.is_null() => {
                 if let Some(c) = self.cur {
@@ -1664,10 +1707,13 @@ impl App {
             VK_UP if !alt => self.set_volume(self.volume + 5.0),
             VK_DOWN if !alt => self.set_volume(self.volume - 5.0),
             VK_VOLUME_MUTE => self.toggle_mute(),
+            VK_RETURN if crate::zoom::selecting() => crate::zoom::apply(),
             VK_RETURN => self.toggle_fullscreen(),
             VK_F11 => self.toggle_fullscreen(),
             VK_ESCAPE => {
-                if self.fullscreen {
+                if crate::zoom::selecting() {
+                    crate::zoom::cancel();
+                } else if self.fullscreen {
                     self.toggle_fullscreen();
                 }
             }
@@ -1756,7 +1802,14 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             mm.ptMinTrackSize.y = fixed + a.px(if a.cfg.show_panel { 40 } else { 60 });
             0
         }
+        WM_MOVE => {
+            crate::zoom::relayout();
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
         WM_SIZE => {
+            if wp == SIZE_MINIMIZED as usize && crate::zoom::selecting() {
+                crate::zoom::cancel();
+            }
             a.apply_layout();
             if wp == SIZE_MINIMIZED as usize && a.cfg.tray && !a.in_tray {
                 a.to_tray();
@@ -2016,8 +2069,8 @@ unsafe fn on_timer() {
         if a.playlist_wnd.is_null() {
             if ours && a.modal == 0 && pt_in(&wr, cur.x, cur.y) && cur.x >= wr.right - a.px(4) {
                 // unpinned: hides again when the mouse leaves; pinned: stays
-                a.fs_auto_playlist = !a.playlist_pin;
-                playlist::toggle();
+                a.fs_auto_playlist = !a.cfg.playlist_pin;
+                playlist::open(a.edit_mode);
             }
         } else if a.fs_auto_playlist {
             // auto-shown: hide again once the mouse leaves the playlist
@@ -2025,7 +2078,7 @@ unsafe fn on_timer() {
             GetWindowRect(a.playlist_wnd, &mut pr);
             if !pt_in(&pr, cur.x, cur.y) && GetCapture().is_null() && a.modal == 0 {
                 a.fs_auto_playlist = false;
-                playlist::toggle();
+                playlist::close();
             }
         }
     }
@@ -2117,9 +2170,11 @@ pub fn run() {
         register_class(hinst, panel::CLASS, Some(panel::panel_proc), 0, null_mut(), null_mut());
         register_class(hinst, TIP_CLASS, Some(panel::tip_proc), 0, null_mut(), null_mut());
         register_class(hinst, crate::osd::CLASS, Some(crate::osd::proc_), CS_DBLCLKS, null_mut(), null_mut());
+        register_class(hinst, crate::zoom::CLASS, Some(crate::zoom::proc_), 0, null_mut(), null_mut());
         menu::register(hinst);
         dialog::register(hinst);
         APP = Box::into_raw(a);
+        playlist::load_tags();
         let a = app();
 
         // initial placement
@@ -2194,6 +2249,7 @@ pub fn run() {
         DwmSetWindowAttribute(a.tip, DWMWA_WINDOW_CORNER_PREFERENCE as u32, &pref as *const i32 as _, 4);
         DragAcceptFiles(hwnd, 1);
         crate::osd::create(hwnd, hinst);
+        crate::zoom::create(hwnd, hinst);
         // no IME on the player windows: single-letter hotkeys (L, S, M...) must work
         // even when a Chinese input method is active
         for w in [hwnd, a.video, a.panel] {

@@ -9,19 +9,21 @@
 
 ```
 cargo build --release
-target\release\awaympeg.exe [影片檔或資料夾]
+target\release\AwayVideoPlayer.exe [影片檔或資料夾]
 ```
 
-`lib\libmpv-2.dll` 會在建置時自動複製到 `target\<profile>\`。發佈時請把 `awaympeg.exe` 與 `libmpv-2.dll` 放在同一個資料夾。
+`lib\libmpv-2.dll` 會在建置時自動複製到 `target\<profile>\`。發佈時請把 `AwayVideoPlayer.exe` 與 `libmpv-2.dll` 放在同一個資料夾。
 
 ## 快速鍵
 
 | 動作 | 倒轉 | 快轉 |
 |---|---|---|
 | 5 秒 | ← | → |
-| 30 秒 | Ctrl+← | Ctrl+→ 或 7 |
-| 1 分鐘 | Alt+← | Alt+→ 或 8 |
-| 10 分鐘 | Ctrl+Alt+← | Ctrl+Alt+→ 或 9 |
+| 30 秒 | Ctrl+← 或 1 | Ctrl+→ 或 7 |
+| 1 分鐘 | Alt+← 或 2 | Alt+→ 或 8 |
+| 10 分鐘 | Ctrl+Alt+← 或 3 | Ctrl+Alt+→ 或 9 |
+
+數字鍵上排與右側數字鍵盤皆可。編輯模式開啟時，1~6 改為把影片記錄到分類 1~6，↑／↓ 切換上一個／下一個影片。
 
 | 鍵 | 功能 |
 |---|---|
@@ -66,7 +68,7 @@ target\release\awaympeg.exe [影片檔或資料夾]
 
 「說明 → 檢查更新」或「關於」視窗中的「檢查更新」按鈕，會向 GitHub 查詢本專案最新的 [Release](https://github.com/awaysu/AwayPlayer/releases)，與目前版本（`Cargo.toml` 的 `version`）比較；有新版本時可直接開啟下載頁面。程式啟動時也會在背景自動檢查（可在「偏好設定 → 一般」關閉），只有發現新版本時才會提示，全螢幕播放中不會打擾。
 
-發佈新版本時：先更新 `Cargo.toml` 的 `version`，再建立名稱為 `v<版本>`（例如 `v1.0.1`）的 GitHub Release，附上 `awaympeg.exe` 與 `libmpv-2.dll`。
+發佈新版本時：先更新 `Cargo.toml` 的 `version`，再建立名稱為 `v<版本>`（例如 `v1.0.1`）的 GitHub Release，附上 `AwayVideoPlayer.exe` 與 `libmpv-2.dll`。
 
 ## 作者與版權
 
