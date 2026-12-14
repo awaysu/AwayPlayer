@@ -1,0 +1,54 @@
+# CLAUDE.md
+
+AwayMPEG Player（執行檔 `AwayVideoPlayer.exe`）：Rust + 純 Win32 自繪介面，播放核心是動態載入的 libmpv。
+使用說明、快速鍵、檔案分工見 `README.md`，這裡只記讀程式碼看不出來的事。
+
+## 建置與測試
+
+- `cargo build --release`、`cargo test`。
+- `lib/libmpv-2.dll` 超過 100 MB，不進 repo；沒有它程式仍會開，但顯示載入錯誤。
+- `build.rs` 用 `winresource` 把 `assets/app.ico`（資源 1）與版本資訊嵌進 exe。
+- 設定檔在 `%APPDATA%\AwayMPEG\AwayMPEG.ini`。測試時把環境變數 `APPDATA` 指到暫存資料夾，才不會動到使用者的設定。
+- 自動操作介面時：選單只在視窗是 active 時才會開著；滑鼠游標停在選單上會改掉鍵盤選取，用快速鍵字母比方向鍵可靠。
+
+## 兩套外觀（`src/skin.rs`）
+
+- `Skin::Blue`（淺藍）是預設，配色與 AwayMeetingTranslator 的 `ui/style.css` 相同；`Skin::Classic` 是 Windows 95。設定鍵 `skin=blue|classic`，缺少或不認得的值都當淺藍。
+- **經典外觀必須維持與 1.0.0 逐像素相同**（新增的選項除外）。做法：各 `paint` 開頭 `if skin::blue() { paint_blue(...); return; }`，尺寸差異用 `skin::pick(經典, 淺藍)`，不要改經典那條路徑。改完介面要比對截圖，比對時兩邊視窗的 active 狀態要一致（標題列顏色不同）。
+- 即時切換走 `App::set_skin`；設定視窗按「套用」時不會關閉，要另外呼叫 `Dialog::reskin`。
+- 淺藍的圖示是 `assets/icons/*.svg`，編譯時嵌入；自寫的解析器只讀 `<path d>` 的填滿形狀。新增圖示要同時加到 `skin::ico` 的清單，測試會檢查每個檔案。經典的像素圖示在 `src/icons.rs`。
+- 程式圖示由 `assets/app.png` 裁掉四周空白後產生多種尺寸的 `app.ico`（含 18、27、36、42 等高 DPI 會用到的大小）。經典外觀的標題列與「關於」刻意保留像素圖。
+
+## 聲音檔畫面（`src/audio.rs`）
+
+- 依副檔名（`util::AUDIO_EXTS`）判斷是否為聲音檔，載入前就決定版面。
+- 封面與文字畫在自己的子視窗；頻譜由 mpv 畫：`loadfile` 帶單檔選項 `lavfi-complex`（`showfreqs`），影片視窗縮成底部一條疊在上面。單檔選項在換檔後會自動還原，播影片不受影響。
+- 頻譜是透明背景，所以 mpv 要設 `background=color`（預設是棋盤格），`background-color` 要跟 `audio::base()` 同色；播影片時設回黑色。
+- 頻譜對 mpv 來說是一段影片，所以 `on_prop` 在聲音檔時忽略寬高、FPS、影像編碼，截圖、放大、超解析度才不會誤判。
+- mpv 啟動時會先送一次 `idle`，這時檔案可能已經在載入；不要在那裡無條件關掉聲音檔畫面。
+- 封面在背景執行緒用 Windows 縮圖（`IShellItemImageFactory`，手寫 vtable）讀取，以 `WM_COVER` 送回；`seq` 用來丟掉換檔後才到的舊封面。
+- `fix_encoding` 把假裝成 Latin-1 的系統字碼頁（Big5）標籤轉回來；只有過半是高位元組才轉，避免弄壞 Motörhead 這類名稱。
+
+## 授權與發佈
+
+- GPL-3.0-or-later。附帶的 libmpv 視為 GPL 版本，所以整個程式採 GPL；第三方元件列在 `THIRD-PARTY.md`，新增元件要補上。
+- 發佈檔要含 `AwayVideoPlayer.exe`、`libmpv-2.dll`、`LICENSE`、`THIRD-PARTY.md`。
+- 版本號在 `Cargo.toml`，Release 的 tag 為 `v<版本>`（程式的檢查更新靠它）。
+- 推送、發 Release 前先問使用者。
+
+## 變更記錄
+
+### 未發佈（2026-12-14，`Cargo.toml` 仍是 1.0.0）
+
+- 新增淺藍外觀並設為預設，可在「選項 → 外觀」或偏好設定切換。
+- 換新的程式圖示，並首次嵌入 exe。
+- 聲音檔顯示封面、歌名、歌手、專輯與頻譜；支援 `.mpa`；檔案關聯增加 8 種聲音格式。
+- 授權改為 GPL v3，加入 `LICENSE`、`THIRD-PARTY.md`。
+- 量過「啟動到第一個影片畫面」的時間，與 1.0.0 沒有差別。
+
+待確認：
+
+- 頻譜只用合成音測過，真實音樂的跳動幅度要不要調，等使用者回覆（`audio::graph` 的 `ascale`、`averaging`）。
+- Big5 標籤只有單元測試，沒有用真的舊 MP3 試過。
+- 淺藍外觀的按鈕提示框沒有截圖確認過。
+- 提議以 1.1.0 發佈，使用者尚未同意；1.0.0 的下載檔沒有附授權文件。

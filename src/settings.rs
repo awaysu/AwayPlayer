@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use crate::skin::Skin;
+
 #[derive(Clone)]
 pub struct Settings {
     // General
@@ -14,6 +16,7 @@ pub struct Settings {
     pub check_update: bool,
     pub tray: bool,
     pub lang_zh: bool,
+    pub skin: Skin,
     // Playback
     pub autoplay_next: bool,
     pub folder_playlist: bool,
@@ -66,6 +69,7 @@ impl Default for Settings {
             check_update: true,
             tray: false,
             lang_zh: default_zh(),
+            skin: Skin::Blue,
             autoplay_next: true,
             folder_playlist: true,
             repeat: false,
@@ -132,6 +136,7 @@ impl Settings {
                 "check_update" => s.check_update = b(v),
                 "tray" => s.tray = b(v),
                 "lang" => s.lang_zh = v == "zh",
+                "skin" => s.skin = Skin::from_key(v),
                 "autoplay_next" => s.autoplay_next = b(v),
                 "folder_playlist" => s.folder_playlist = b(v),
                 "repeat" => s.repeat = b(v),
@@ -212,6 +217,7 @@ impl Settings {
         kv("check_update", bl(self.check_update));
         kv("tray", bl(self.tray));
         kv("lang", if self.lang_zh { "zh" } else { "en" });
+        kv("skin", self.skin.key());
         kv("autoplay_next", bl(self.autoplay_next));
         kv("folder_playlist", bl(self.folder_playlist));
         kv("repeat", bl(self.repeat));

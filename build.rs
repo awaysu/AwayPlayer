@@ -3,6 +3,15 @@ use std::{env, fs, path::PathBuf};
 fn main() {
     println!("cargo:rerun-if-changed=lib/libmpv-2.dll");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=assets/app.ico");
+    // program icon (resource 1) and version information
+    let mut res = winresource::WindowsResource::new();
+    res.set_icon("assets/app.ico")
+        .set("ProductName", "AwayMPEG Player")
+        .set("FileDescription", "AwayMPEG Player")
+        .set("CompanyName", "Awaysu")
+        .set("LegalCopyright", "Copyright (c) 2026 Awaysu");
+    res.compile().expect("cannot embed assets/app.ico");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     // OUT_DIR = target/<profile>/build/<pkg>-<hash>/out
     let Some(profile_dir) = out.ancestors().nth(3) else { return };

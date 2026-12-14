@@ -3,15 +3,15 @@
 #![allow(dead_code)]
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::UI::Controls::{SetWindowTheme, EM_SETMARGINS, EM_SETSEL};
+use windows_sys::Win32::UI::Controls::{SetWindowTheme, EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::app::app;
 use crate::gfx::*;
 use crate::icons;
+use crate::skin;
 use crate::util::*;
 
 pub const CLASS: &str = "AwayMPEG.Dialog";
@@ -19,6 +19,9 @@ pub const ID_OK: u32 = 1;
 pub const ID_CANCEL: u32 = 2;
 /// title-bar pin button (fires Ev::Click(ID_PIN) after toggling `pin_on`)
 pub const ID_PIN: u32 = 3;
+
+const HOT_CLOSE: usize = usize::MAX;
+const HOT_PIN: usize = usize::MAX - 1;
 
 pub enum Kind {
     Button { def: bool },
@@ -78,6 +81,8 @@ pub struct Dialog {
     pin_down: bool,
     pin_inside: bool,
     active: bool,
+    /// widget under the mouse, HOT_CLOSE or HOT_PIN (blue skin highlight)
+    hot: Option<usize>,
     /// window can be resized vertically (top/bottom edges)
     pub vresize: bool,
     /// extra pixels of height beyond the design height
@@ -117,6 +122,7 @@ impl Dialog {
             pin_down: false,
             pin_inside: false,
             active: true,
+            hot: None,
             vresize: false,
             extra_h: 0,
             click_activates: false,
@@ -343,10 +349,13 @@ impl Dialog {
 
     // ------------------------------------------------------------ geometry
     fn frame(&self) -> i32 {
+        if skin::blue() {
+            return app().k;
+        }
         app().px(3).max(3 * app().k)
     }
     fn title_h(&self) -> i32 {
-        app().px(18)
+        app().px(skin::pick(18, 32))
     }
     fn origin(&self) -> (i32, i32) {
         let f = self.frame();
@@ -387,8 +396,8 @@ impl Dialog {
     fn close_rect(&self) -> RECT {
         let a = app();
         let t = self.title_rect();
-        let bw = a.px(16);
-        let bh = a.px(14);
+        let bw = a.px(skin::pick(16, 28));
+        let bh = a.px(skin::pick(14, 22));
         let top = t.top + (rh(&t) - bh) / 2;
         rc(t.right - a.px(2) - bw, top, t.right - a.px(2), top + bh)
     }
@@ -418,11 +427,11 @@ impl Dialog {
         let a = app();
         let r = self.px_rect(i);
         let Kind::Tabs { labels, .. } = &self.ws[i].kind else { return vec![] };
-        let th = a.px(18);
+        let th = tab_h();
         let mut x = r.left + a.px(2);
         let mut v = Vec::new();
         for l in labels {
-            let w = text_size(dc, l, 0).0 + a.px(12);
+            let w = text_size(dc, l, 0).0 + a.px(skin::pick(12, 18));
             v.push(rc(x, r.top + a.px(2), x + w, r.top + th));
             x += w;
         }
@@ -467,6 +476,27 @@ impl Dialog {
                 self.close(id);
             }
         }
+    }
+
+    /// Fit an open dialog to a skin that was just switched.
+    pub unsafe fn reskin(&mut self) {
+        if self.hwnd.is_null() {
+            return;
+        }
+        let a = app();
+        skin::corners(self.hwnd);
+        let (w, h) = self.outer_size();
+        SetWindowPos(self.hwnd, null_mut(), 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER);
+        for i in 0..self.ws.len() {
+            if let Kind::Edit { hwnd, multi, .. } = self.ws[i].kind {
+                let r = edit_inner(&self.px_rect(i), multi);
+                SendMessageW(hwnd, WM_SETFONT, a.font as WPARAM, 1);
+                SetWindowPos(hwnd, null_mut(), r.left, r.top, rw(&r), rh(&r), SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+        // rebuilding the playlist window may have taken the activation
+        SetActiveWindow(self.hwnd);
+        self.inv();
     }
 
     fn sync_edits(&self) {
@@ -683,6 +713,29 @@ impl Dialog {
     }
 }
 
+/// Height of the tab labels above a tab page.
+fn tab_h() -> i32 {
+    app().px(skin::pick(18, 24))
+}
+/// Where the native edit control sits inside its frame.
+fn edit_inner(r: &RECT, multi: bool) -> RECT {
+    let a = app();
+    let mut i = deflate(r, 2 * a.k);
+    if skin::blue() {
+        i.left += a.px(4);
+        i.right -= a.px(4);
+        if !multi {
+            // one line: centred vertically
+            i.top += ((rh(&i) - a.text_h) / 2).max(0);
+        }
+    }
+    i
+}
+/// Line height for message boxes (logical px).
+fn line_h() -> i32 {
+    skin::pick(14, 17)
+}
+
 /// The character after a single '&' in a label, lower-cased.
 fn mnemonic_of(t: &str) -> Option<char> {
     let mut it = t.chars();
@@ -736,8 +789,7 @@ unsafe fn create(owner: HWND, d: *mut Dialog) {
     dd.hwnd = hwnd;
     // the dialog surface itself takes no IME input (edit boxes keep theirs)
     windows_sys::Win32::UI::Input::Ime::ImmAssociateContextEx(hwnd, null_mut(), 0);
-    let pref: i32 = 1;
-    DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE as u32, &pref as *const i32 as _, 4);
+    skin::corners(hwnd);
     let edit_cls = wz("EDIT");
     let empty_w = wz("");
     for i in 0..dd.ws.len() {
@@ -753,9 +805,11 @@ unsafe fn create(owner: HWND, d: *mut Dialog) {
             if *readonly {
                 style |= ES_READONLY as u32;
             }
-            let ir = deflate(&r, 2 * a.k);
+            let ir = edit_inner(&r, *multi);
             *eh = CreateWindowExW(0, edit_cls.as_ptr(), text.as_ptr(), style, ir.left, ir.top, rw(&ir), rh(&ir), hwnd, i as HMENU, a.hinst, null());
-            SetWindowTheme(*eh, empty_w.as_ptr(), empty_w.as_ptr());
+            if !skin::blue() {
+                SetWindowTheme(*eh, empty_w.as_ptr(), empty_w.as_ptr());
+            }
             SendMessageW(*eh, WM_SETFONT, a.font as WPARAM, 0);
             if !*multi {
                 SendMessageW(*eh, EM_SETMARGINS, (EC_LEFTMARGIN | EC_RIGHTMARGIN) as WPARAM, (a.px(2) | (a.px(2) << 16)) as LPARAM);
@@ -942,8 +996,14 @@ unsafe extern "system" fn dlg_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
             let dc = wp as HDC;
             SetBkColor(dc, WHITE);
-            SetTextColor(dc, BLACK);
+            SetTextColor(dc, skin::pick(BLACK, skin::TEXT));
             GetStockObject(WHITE_BRUSH) as LRESULT
+        }
+        WM_MOUSELEAVE => {
+            if d.hot.take().is_some() {
+                d.inv();
+            }
+            0
         }
         WM_CLOSE => {
             d.fire(Ev::Click(ID_CANCEL));
@@ -1163,6 +1223,20 @@ unsafe fn mouse_move(d: &mut Dialog, x: i32, y: i32) {
             *top = nt as usize;
         }
         d.inv();
+    } else if skin::blue() {
+        let hot = if pt_in(&d.close_rect(), x, y) {
+            Some(HOT_CLOSE)
+        } else if pt_in(&d.pin_rect(), x, y) {
+            Some(HOT_PIN)
+        } else {
+            (0..d.ws.len()).find(|&i| d.visible(i) && matches!(d.ws[i].kind, Kind::Button { .. }) && pt_in(&d.px_rect(i), x, y))
+        };
+        if hot != d.hot {
+            d.hot = hot;
+            d.inv();
+        }
+        let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: d.hwnd, dwHoverTime: 0 };
+        TrackMouseEvent(&mut tme);
     }
 }
 
@@ -1222,6 +1296,11 @@ unsafe fn paint(d: &Dialog, hdc: HDC) {
     GetClientRect(d.hwnd, &mut cr);
     let b = begin_buf(hdc, cr.right, cr.bottom);
     let dc = b.dc;
+    if skin::blue() {
+        paint_blue(d, dc, &cr);
+        b.finish();
+        return;
+    }
     fill(dc, &cr, FACE);
     window_frame(dc, &cr, k);
     let close_down = d.close_down && d.close_inside;
@@ -1385,7 +1464,7 @@ unsafe fn paint(d: &Dialog, hdc: HDC) {
             }
             Kind::Tabs { labels, sel } => {
                 let trs = d.tab_rects(i, dc);
-                let th = a.px(18);
+                let th = tab_h();
                 let page = rc(r.left, r.top + th, r.right, r.bottom);
                 fill(dc, &page, FACE);
                 ring(dc, &page, HILITE, DKSHADOW, k);
@@ -1477,10 +1556,10 @@ unsafe fn paint(d: &Dialog, hdc: HDC) {
 /// Retro question box with Yes / No (keys Y / N, Enter = Yes, Esc = No); true for Yes.
 pub unsafe fn confirm(owner: HWND, title: &str, msg: &str) -> bool {
     let lines = msg.lines().count().max(1) as i32;
-    let h = (24 + lines * 14 + 44).max(96);
+    let h = (24 + lines * line_h() + 44).max(96);
     let mut d = Dialog::new(title, 320, h);
     d.pixmap(icons::APP, 2, 14, 14);
-    d.label(0, msg, 56, 16, 250, lines * 14 + 10);
+    d.label(0, msg, 56, 16, 250, lines * line_h() + 10);
     d.button(ID_OK, crate::i18n::tr("&Yes", "是(&Y)"), 320 / 2 - 80, h - 32, 75, 23, true);
     d.button(ID_CANCEL, crate::i18n::tr("&No", "否(&N)"), 320 / 2 + 5, h - 32, 75, 23, false);
     let a = app();
@@ -1493,11 +1572,151 @@ pub unsafe fn confirm(owner: HWND, title: &str, msg: &str) -> bool {
 /// Simple retro message box with an OK button.
 pub unsafe fn msgbox(owner: HWND, title: &str, msg: &str) {
     let lines = msg.lines().count().max(1) as i32;
-    let h = 24 + lines * 14 + 44;
+    let h = 24 + lines * line_h() + 44;
     let mut d = Dialog::new(title, 320, h.max(96));
     d.pixmap(icons::APP, 2, 14, 14);
-    d.label(0, msg, 56, 16, 250, lines * 14 + 10);
+    d.label(0, msg, 56, 16, 250, lines * line_h() + 10);
     let bx = (320 - 75) / 2;
     d.button(ID_OK, "OK", bx, h.max(96) - 32, 75, 23, true);
     run_modal(owner, d);
+}
+
+unsafe fn paint_blue(d: &Dialog, dc: HDC, cr: &RECT) {
+    let a = app();
+    let k = a.k;
+    fill(dc, cr, skin::BG);
+    let close_down = d.close_down && d.close_inside;
+    let pin_shown = d.pin_on != (d.pin_down && d.pin_inside);
+    let mut btns: Vec<(RECT, &str, bool, bool, bool)> = Vec::new();
+    if d.pin_btn {
+        btns.push((d.pin_rect(), skin::ico::PIN, false, d.hot == Some(HOT_PIN), pin_shown));
+    }
+    btns.push((d.close_rect(), skin::ico::WIN_CLOSE, close_down, d.hot == Some(HOT_CLOSE), false));
+    let t = d.title_rect();
+    skin::caption(dc, &t, &d.title, d.active, &btns, a.font_bold, None, a.px(12));
+    fillr(dc, t.left, t.bottom - k, t.right, t.bottom, skin::LINE);
+    ring(dc, cr, skin::EDGE, skin::EDGE, k);
+
+    let old = SelectObject(dc, a.font as HGDIOBJ);
+    for i in 0..d.ws.len() {
+        if !d.visible(i) {
+            continue;
+        }
+        let w = &d.ws[i];
+        let r = d.px_rect(i);
+        let focused = d.focus == Some(i) && GetFocus() == d.hwnd;
+        let down = d.pressed == Some(i) && d.inside;
+        let fg = if w.enabled { skin::TEXT } else { skin::OFF_TEXT };
+        let field = |on: bool| Some((if on { skin::STRONG } else { skin::EDGE }, k));
+        match &w.kind {
+            Kind::Button { def } => {
+                let st = skin::Btn { off: !w.enabled, hot: d.hot == Some(i), down, on: *def, focus: focused };
+                let c = skin::button(dc, &r, a.px(6), k, st);
+                text(dc, &w.text, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE, c);
+            }
+            Kind::Check(v) | Kind::Radio(v, _) => {
+                let bs = a.px(15);
+                let by = r.top + (rh(&r) - bs) / 2;
+                let bx = rc(r.left, by, r.left + bs, by + bs);
+                let (face, line) = match (w.enabled, *v) {
+                    (false, _) => (skin::OFF_BG, skin::OFF_LINE),
+                    (_, true) => (skin::STRONG, skin::STRONG),
+                    _ => (if down { skin::DOWN } else { skin::CARD }, skin::EDGE),
+                };
+                let mark = if w.enabled { skin::CARD } else { skin::OFF_TEXT };
+                if matches!(w.kind, Kind::Check(_)) {
+                    skin::round(dc, &bx, a.px(4), Some(face), Some((line, k)));
+                    if *v {
+                        skin::icon(dc, skin::ico::CHECK, &bx, bs, mark);
+                    }
+                } else {
+                    skin::round(dc, &bx, bs, Some(face), Some((line, k)));
+                    if *v {
+                        let q = (bs - a.px(5)) / 2;
+                        skin::round(dc, &deflate(&bx, q), bs, Some(mark), None);
+                    }
+                }
+                let tr_ = rc(r.left + bs + a.px(6), r.top - k, r.right, r.bottom + k);
+                text(dc, &w.text, &tr_, DT_LEFT | DT_VCENTER | DT_SINGLELINE, fg);
+                if focused {
+                    let (tw, _) = text_size(dc, &w.text, 0);
+                    fillr(dc, tr_.left, r.bottom, tr_.left + tw, r.bottom + k, skin::STRONG);
+                }
+            }
+            Kind::Label(fmt) => text(dc, &w.text, &rc(r.left, r.top, r.right, r.bottom + a.px(2)), *fmt, fg),
+            Kind::Group => {
+                if rh(&r) <= a.px(6) {
+                    // a group without height is used as a separator
+                    fillr(dc, r.left, r.top + a.px(2), r.right, r.top + a.px(2) + k, skin::LINE);
+                    continue;
+                }
+                let (tw, th) = text_size(dc, &w.text, DT_NOPREFIX);
+                skin::round(dc, &rc(r.left, r.top + th / 2, r.right, r.bottom), a.px(7), None, Some((skin::LINE, k)));
+                if !w.text.is_empty() {
+                    let lr = rc(r.left + a.px(8), r.top, r.left + a.px(8) + tw + a.px(8), r.top + th);
+                    fill(dc, &lr, skin::BG);
+                    text(dc, &w.text, &lr, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX, skin::HEAD);
+                }
+            }
+            Kind::Slider { min, max, val } => {
+                let (r, x0, x1) = d.slider_geom(i);
+                let t = if max > min { (*val - *min) as f64 / (*max - *min) as f64 } else { 0.0 };
+                let x = x0 + ((x1 - x0) as f64 * t).round() as i32;
+                skin::slider(dc, &r, x, a.px(6), a.px(14), k, true, focused);
+            }
+            Kind::Edit { .. } => skin::round(dc, &r, a.px(4), Some(skin::CARD), field(d.focus == Some(i))),
+            Kind::Combo { items, sel } => {
+                skin::round(dc, &r, a.px(6), Some(if w.enabled { skin::CARD } else { skin::OFF_BG }), field(focused));
+                let arrow = rc(r.right - a.px(22), r.top, r.right - a.px(2), r.bottom);
+                skin::icon(dc, skin::ico::ARROW_DOWN, &arrow, a.px(16), if w.enabled { skin::DIM } else { skin::OFF_TEXT });
+                let t = sel.and_then(|s| items.get(s)).cloned().unwrap_or_default();
+                text(dc, &t, &rc(r.left + a.px(8), r.top, arrow.left, r.bottom), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_PATH_ELLIPSIS, fg);
+            }
+            Kind::Tabs { labels, sel } => {
+                let y = r.top + tab_h();
+                skin::round(dc, &rc(r.left, y, r.right, r.bottom), a.px(7), None, Some((skin::LINE, k)));
+                for (t, tr_) in d.tab_rects(i, dc).iter().enumerate() {
+                    let on = t == *sel;
+                    if on {
+                        fillr(dc, tr_.left + a.px(6), y - k, tr_.right - a.px(6), y - k + a.px(3), skin::STRONG);
+                    }
+                    text(dc, &labels[t], tr_, DT_CENTER | DT_VCENTER | DT_SINGLELINE, if on { skin::TEXT } else { skin::DIM });
+                }
+            }
+            Kind::Pixmap { .. } => skin::app_tile(dc, &r, rw(&r)),
+            Kind::List { items, sel, top, cur } => {
+                skin::round(dc, &r, a.px(6), Some(skin::CARD), field(false));
+                let (inner, row_h, vis, sb) = d.list_metrics(i);
+                let sbw = if sb { a.px(16) } else { 0 };
+                SelectObject(dc, a.font_list as HGDIOBJ);
+                for (n, item) in items.iter().enumerate().skip(*top).take(vis) {
+                    let y = inner.top + (n - *top) as i32 * row_h;
+                    let rr = rc(inner.left + k, y, inner.right - sbw - k, y + row_h);
+                    let (is_sel, is_cur) = (*sel == Some(n), *cur == Some(n));
+                    if is_sel || is_cur {
+                        skin::round(dc, &rr, a.px(4), Some(if is_sel { skin::SELECT } else { skin::BG }), None);
+                    }
+                    if is_cur {
+                        SelectObject(dc, a.font_list_bold as HGDIOBJ);
+                    }
+                    let fmt = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
+                    let c = if is_cur { skin::LINK } else { skin::TEXT };
+                    text(dc, &format!("{}. {}", n + 1, item), &rc(rr.left + a.px(6), rr.top, rr.right - a.px(4), rr.bottom), fmt, c);
+                    if is_cur {
+                        SelectObject(dc, a.font_list as HGDIOBJ);
+                    }
+                }
+                SelectObject(dc, a.font as HGDIOBJ);
+                if sb {
+                    let x = inner.right - sbw;
+                    skin::icon(dc, skin::ico::ARROW_UP, &rc(x, inner.top, inner.right, inner.top + sbw), a.px(14), skin::DIM);
+                    skin::icon(dc, skin::ico::ARROW_DOWN, &rc(x, inner.bottom - sbw, inner.right, inner.bottom), a.px(14), skin::DIM);
+                    let (t, _) = list_thumb(d, i);
+                    let c = if d.sb_drag.is_some() { skin::EDGE } else { skin::THUMB };
+                    skin::round(dc, &rc(t.left + a.px(4), t.top, t.right - a.px(4), t.bottom), a.px(4), Some(c), None);
+                }
+            }
+        }
+    }
+    SelectObject(dc, old);
 }

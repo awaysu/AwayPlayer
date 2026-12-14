@@ -117,7 +117,7 @@ pub const VIDEO_EXTS: &[&str] = &[
     "wmv", "asf", "mov", "qt", "flv", "f4v", "webm", "ogv", "3gp", "3g2", "rm", "rmvb", "divx", "y4m",
 ];
 pub const AUDIO_EXTS: &[&str] = &[
-    "mp3", "mp2", "wav", "flac", "aac", "m4a", "ogg", "oga", "opus", "wma", "ac3", "dts", "mka", "ape",
+    "mp3", "mp2", "mpa", "wav", "flac", "aac", "m4a", "ogg", "oga", "opus", "wma", "ac3", "dts", "mka", "ape",
 ];
 
 pub fn is_media(p: &str) -> bool {

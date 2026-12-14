@@ -4,7 +4,6 @@ use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::Com::*;
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -25,6 +24,7 @@ use crate::mpv::{self, Mpv, PVal};
 use crate::panel;
 use crate::playlist;
 use crate::settings::{self, Settings};
+use crate::skin::{self, Skin};
 use crate::util::*;
 
 pub const MAIN_CLASS: &str = "AwayMPEG.Main";
@@ -34,6 +34,7 @@ pub const WM_MPV: u32 = WM_APP + 1;
 pub const WM_TRAY: u32 = WM_APP + 2;
 pub const WM_CTXMENU: u32 = WM_APP + 3;
 pub const WM_UPDATE: u32 = WM_APP + 4;
+pub const WM_COVER: u32 = WM_APP + 5;
 const TIMER_UI: usize = 1;
 const COPYDATA_OPEN: usize = 0x4157_4159;
 
@@ -63,6 +64,8 @@ pub mod id {
     pub const PLAYLIST: u32 = 323;
     pub const INFO: u32 = 324;
     pub const LANG_ZH: u32 = 400;
+    pub const SKIN_CLASSIC: u32 = 990;
+    pub const SKIN_BLUE: u32 = 991;
     pub const LANG_EN: u32 = 401;
     pub const LOAD_SUB: u32 = 402;
     pub const VOL_UP: u32 = 403;
@@ -140,6 +143,13 @@ pub struct App {
     /// playlist fonts (1.4x)
     pub font_list: HFONT,
     pub font_list_bold: HFONT,
+    /// cover and spectrum shown for sound files
+    pub audio: crate::audio::State,
+    /// big time display of the blue skin
+    pub font_time: HFONT,
+    /// caption / menu bar item under the mouse (blue skin only)
+    cap_hot: Option<usize>,
+    menu_hot: Option<usize>,
     pub text_h_list: i32,
     pub cfg: Settings,
 
@@ -235,6 +245,10 @@ impl App {
             text_h: 13,
             font_list: null_mut(),
             font_list_bold: null_mut(),
+            audio: crate::audio::State::new(),
+            font_time: null_mut(),
+            cap_hot: None,
+            menu_hot: None,
             text_h_list: 18,
             cfg,
             playlist: Vec::new(),
@@ -309,24 +323,33 @@ impl App {
             DeleteObject(self.font_bold as HGDIOBJ);
             DeleteObject(self.font_list as HGDIOBJ);
             DeleteObject(self.font_list_bold as HGDIOBJ);
+            DeleteObject(self.font_time as HGDIOBJ);
         }
-        let (face, size) = if i18n::zh() { ("PMingLiU", 12) } else { ("Microsoft Sans Serif", 11) };
+        let blue = skin::blue();
+        let (face, size) = match (blue, i18n::zh()) {
+            (false, true) => ("PMingLiU", 12),
+            (false, false) => ("Microsoft Sans Serif", 11),
+            (true, true) => ("Microsoft JhengHei UI", 12),
+            (true, false) => ("Segoe UI", 12),
+        };
         let height = -self.px(size);
-        let list_height = -((self.px(size) as f32) * 1.4).round() as i32;
-        let mk_h = |height: i32, weight: i32| {
+        let list_height = -((self.px(size) as f32) * skin::pick(1.4, 1.2)).round() as i32;
+        let mk_f = |face: &str, height: i32, weight: i32| {
             let mut lf: LOGFONTW = std::mem::zeroed();
             lf.lfHeight = height;
             lf.lfWeight = weight;
             lf.lfCharSet = DEFAULT_CHARSET as u8;
-            lf.lfQuality = NONANTIALIASED_QUALITY as u8;
+            lf.lfQuality = if blue { CLEARTYPE_QUALITY } else { NONANTIALIASED_QUALITY } as u8;
             let f = ws(face);
             lf.lfFaceName[..f.len()].copy_from_slice(&f);
             CreateFontIndirectW(&lf)
         };
+        let mk_h = |height: i32, weight: i32| mk_f(face, height, weight);
         self.font = mk_h(height, 400);
         self.font_bold = mk_h(height, 700);
         self.font_list = mk_h(list_height, 400);
         self.font_list_bold = mk_h(list_height, 700);
+        self.font_time = mk_f("Segoe UI Semibold", -self.px(21), 600);
         let dc = GetDC(null_mut());
         let old = SelectObject(dc, self.font as HGDIOBJ);
         let mut tm: TEXTMETRICW = std::mem::zeroed();
@@ -371,13 +394,13 @@ impl App {
         l.frame = f;
         let inner = deflate(&c, f);
         let mut y = inner.top;
-        l.title = rc(inner.left, y, inner.right, y + self.px(18));
+        l.title = rc(inner.left, y, inner.right, y + self.px(skin::pick(18, 30)));
         y = l.title.bottom;
-        l.menubar = rc(inner.left, y, inner.right, y + self.px(19).max(self.text_h + self.px(6)));
+        l.menubar = rc(inner.left, y, inner.right, y + self.px(skin::pick(19, 26)).max(self.text_h + self.px(6)));
         y = l.menubar.bottom;
         let mut b = inner.bottom;
         if self.cfg.show_status {
-            l.status = rc(inner.left, b - self.px(20).max(self.text_h + self.px(7)), inner.right, b);
+            l.status = rc(inner.left, b - self.px(skin::pick(20, 24)).max(self.text_h + self.px(7)), inner.right, b);
             b = l.status.top;
         }
         if self.cfg.show_panel {
@@ -386,7 +409,7 @@ impl App {
         }
         let pw = self.playlist_room(rw(&inner));
         l.video_outer = rc(inner.left, y, inner.right - pw, b.max(y + 4 * self.k));
-        l.video = deflate(&l.video_outer, 2 * self.k);
+        l.video = deflate(&l.video_outer, skin::pick(2, 1) * self.k);
         l
     }
 
@@ -399,8 +422,8 @@ impl App {
     }
 
     pub fn caption_buttons(&self, t: &RECT) -> [RECT; 3] {
-        let bw = self.px(16);
-        let bh = self.px(14);
+        let bw = self.px(skin::pick(16, 34));
+        let bh = self.px(skin::pick(14, 24));
         let top = t.top + (rh(t) - bh) / 2;
         let close = rc(t.right - self.px(2) - bw, top, t.right - self.px(2), top + bh);
         let max = rc(close.left - self.px(2) - bw, top, close.left - self.px(2), top + bh);
@@ -454,7 +477,7 @@ impl App {
             return;
         }
         let l = self.layout();
-        MoveWindow(self.video, l.video.left, l.video.top, rw(&l.video), rh(&l.video), 1);
+        crate::audio::place(self.video, &l.video);
         let show_panel = if self.fullscreen { self.fs_panel } else { self.cfg.show_panel };
         if show_panel && !is_empty(&l.panel) {
             SetWindowPos(self.panel, HWND_TOP, l.panel.left, l.panel.top, rw(&l.panel), rh(&l.panel), SWP_SHOWWINDOW | SWP_NOACTIVATE);
@@ -518,6 +541,7 @@ impl App {
             ("watch-later-directory", watch.to_string_lossy().into_owned()),
             ("watch-later-options", "start".into()),
             ("audio-display", "no".into()),
+            ("background", "color".into()), // not a checkerboard behind the transparent spectrum
             ("screenshot-jpeg-quality", "95".into()),
             ("demuxer-max-back-bytes", "20MiB".into()),
         ];
@@ -582,6 +606,7 @@ impl App {
                         let _ = error;
                         self.lcd("ERROR");
                         self.loaded = false;
+                        crate::audio::close();
                         let name = self.cur.and_then(|i| self.playlist.get(i)).map(|p| file_name(p)).unwrap_or_default();
                         dialog::msgbox(self.hwnd, "AwayMPEG Player", &format!("{}\n{}", tr("Cannot play this file:", "無法播放此檔案："), name));
                     }
@@ -616,6 +641,10 @@ impl App {
         };
         let b = |v: &PVal| matches!(v, PVal::Flag(true));
         let s = |v: &PVal| if let PVal::Str(s) = v { s.clone() } else { String::new() };
+        // the spectrum of a sound file is not a video
+        if self.audio.on() && matches!(id, pid::WIDTH | pid::HEIGHT | pid::DWIDTH | pid::DHEIGHT | pid::FPS | pid::VCODEC) {
+            return;
+        }
         match id {
             pid::TIME => {
                 self.time = f(&v);
@@ -650,7 +679,11 @@ impl App {
                 self.inv_status();
             }
             pid::IDLE => {
+                // (also sent once at startup, when a file may already be on its way)
                 if b(&v) {
+                    if self.loaded {
+                        crate::audio::close();
+                    }
                     self.loaded = false;
                     self.update_title();
                     self.inv_all();
@@ -705,6 +738,7 @@ impl App {
         self.eof = false;
         self.stopped = false;
         self.last_sec = -1;
+        crate::audio::read_tags();
         if let Some(p) = self.cur.and_then(|i| self.playlist.get(i)).cloned() {
             self.cfg.add_recent(&p);
             if !is_url(&p) {
@@ -775,7 +809,16 @@ impl App {
         if self.cfg.resume && self.loaded && !self.eof && self.time > 5.0 {
             m.cmd(&["write-watch-later-config"]);
         }
-        m.cmd(&["loadfile", path, "replace"]);
+        let was = self.audio.on();
+        let opts = crate::audio::prepare(path);
+        if was || opts.is_some() {
+            self.apply_layout();
+        }
+        let Some(m) = self.mpv.as_ref() else { return };
+        match &opts {
+            Some(o) => m.cmd(&["loadfile", path, "replace", "-1", o]),
+            None => m.cmd(&["loadfile", path, "replace"]),
+        }
         m.set_flag("pause", false);
         if (self.speed - 1.0).abs() > 0.001 {
             m.set_f64("speed", 1.0);
@@ -786,9 +829,14 @@ impl App {
         self.dur = 0.0;
         self.vw = 0;
         self.vh = 0;
+        self.dw = 0;
+        self.dh = 0;
         self.fps = 0.0;
         self.vcodec.clear();
         self.acodec.clear();
+        if opts.is_some() && self.cfg.super_res {
+            crate::sr::apply(); // no video upscaling for the spectrum
+        }
         self.inv_panel();
     }
 
@@ -864,6 +912,7 @@ impl App {
         self.stopped = false;
         self.time = 0.0;
         self.dur = 0.0;
+        crate::audio::close();
         self.update_title();
         self.inv_all();
     }
@@ -1117,6 +1166,29 @@ impl App {
         playlist::rebuild();
     }
 
+    /// Switch the skin of every window that is open.
+    pub unsafe fn set_skin(&mut self, s: Skin) {
+        self.cfg.skin = s;
+        skin::set(s);
+        self.make_fonts();
+        skin::corners(self.hwnd);
+        skin::corners(self.tip);
+        // the blue control panel needs a little more room than a tiny classic window has
+        let mut wr = empty();
+        GetWindowRect(self.hwnd, &mut wr);
+        let min = self.min_width();
+        if rw(&wr) < min && !self.fullscreen && IsIconic(self.hwnd) == 0 {
+            SetWindowPos(self.hwnd, null_mut(), 0, 0, min, rh(&wr), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        self.apply_layout();
+        self.inv_all();
+        crate::audio::reskin();
+        playlist::rebuild();
+    }
+    fn min_width(&self) -> i32 {
+        self.px(skin::pick(440, 500))
+    }
+
     pub unsafe fn show_load_error(&self) {
         let e = self.load_error.clone().unwrap_or_default();
         dialog::msgbox(
@@ -1290,6 +1362,13 @@ impl App {
                         "語言 / &Language",
                         vec![MItem::cmd("中文 (繁體)", "", id::LANG_ZH).radio(c.lang_zh), MItem::cmd("English", "", id::LANG_EN).radio(!c.lang_zh)],
                     ),
+                    MItem::sub(
+                        tr("S&kin", "外觀(&K)"),
+                        vec![
+                            MItem::cmd(tr("Classic Windows 95", "經典 Windows 95"), "", id::SKIN_CLASSIC).radio(c.skin == Skin::Classic),
+                            MItem::cmd(tr("Light Blue", "淺藍"), "", id::SKIN_BLUE).radio(c.skin == Skin::Blue),
+                        ],
+                    ),
                     MItem::Sep,
                     MItem::sub(tr("&Audio Track", "音軌(&A)"), at),
                     MItem::sub(tr("&Subtitle Track", "字幕(&S)"), st),
@@ -1356,6 +1435,8 @@ impl App {
             id::INFO => dialogs::media_info(),
             id::LANG_ZH => self.set_lang(true),
             id::LANG_EN => self.set_lang(false),
+            id::SKIN_CLASSIC => self.set_skin(Skin::Classic),
+            id::SKIN_BLUE => self.set_skin(Skin::Blue),
             id::LOAD_SUB => dialogs::load_subtitle(),
             id::VOL_UP => self.set_volume(self.volume + 5.0),
             id::VOL_DOWN => self.set_volume(self.volume - 5.0),
@@ -1439,6 +1520,11 @@ impl App {
         let dc = b.dc;
         let k = self.k;
         let l = self.layout();
+        if skin::blue() && !self.fullscreen {
+            self.paint_blue(dc, &c, &l);
+            b.finish();
+            return;
+        }
         fill(dc, &c, if self.fullscreen { BLACK } else { FACE });
         if !self.fullscreen {
             if l.frame > 0 {
@@ -1472,9 +1558,58 @@ impl App {
         b.finish();
     }
 
+    unsafe fn paint_blue(&self, dc: HDC, c: &RECT, l: &Layout) {
+        let k = self.k;
+        fill(dc, c, skin::BAR);
+        if l.frame > 0 {
+            ring(dc, c, skin::EDGE, skin::EDGE, k);
+        }
+        let btns = self.caption_buttons(&l.title);
+        let max = if self.maximized() { skin::ico::WIN_RESTORE } else { skin::ico::WIN_MAX };
+        let svgs = [skin::ico::WIN_MIN, max, skin::ico::WIN_CLOSE];
+        let list: Vec<(RECT, &str, bool, bool, bool)> =
+            (0..3).map(|i| (btns[i], svgs[i], self.cap_down == Some(i) && self.cap_inside, self.cap_hot == Some(i), false)).collect();
+        skin::caption(dc, &l.title, &self.title_text(), self.active, &list, self.font_bold, Some(self.px(18)), self.px(6));
+        let old = SelectObject(dc, self.font as HGDIOBJ);
+        for (i, (r, lab)) in self.menubar_rects().iter().zip(Self::menu_labels()).enumerate() {
+            if self.menu_open == Some(i) || self.menu_hot == Some(i) {
+                skin::round(dc, r, self.px(5), Some(if self.menu_open == Some(i) { skin::DOWN } else { skin::HOVER }), None);
+            }
+            text(dc, lab, r, DT_CENTER | DT_VCENTER | DT_SINGLELINE, skin::TEXT);
+        }
+        ring(dc, &l.video_outer, skin::PANE_EDGE, skin::PANE_EDGE, k);
+        fill(dc, &l.video, BLACK);
+        if !is_empty(&l.status) {
+            self.paint_status(dc, &l.status);
+        }
+        SelectObject(dc, old);
+    }
+
+    /// Blue skin: highlight the caption button / menu title under the mouse (UI timer).
+    unsafe fn hover_tick(&mut self, cur: POINT) {
+        if !skin::blue() || self.fullscreen {
+            return;
+        }
+        let mut p = cur;
+        ScreenToClient(self.hwnd, &mut p);
+        let here = self.modal == 0 && WindowFromPoint(cur) == self.hwnd;
+        let l = self.layout();
+        let cap = self.caption_buttons(&l.title).iter().position(|r| here && pt_in(r, p.x, p.y));
+        let menu = if here && pt_in(&l.menubar, p.x, p.y) { self.menubar_rects().iter().position(|r| pt_in(r, p.x, p.y)) } else { None };
+        if cap != self.cap_hot {
+            self.cap_hot = cap;
+            InvalidateRect(self.hwnd, &l.title, 0);
+        }
+        if menu != self.menu_hot {
+            self.menu_hot = menu;
+            InvalidateRect(self.hwnd, &l.menubar, 0);
+        }
+    }
+
     unsafe fn paint_status(&self, dc: HDC, sb: &RECT) {
         let k = self.k;
-        fill(dc, sb, FACE);
+        let blue = skin::blue();
+        fill(dc, sb, skin::pick(FACE, skin::BAR));
         let top = sb.top + self.px(2);
         let grip = if self.maximized() { 0 } else { self.px(14) };
         let gap = self.px(2);
@@ -1513,10 +1648,12 @@ impl App {
         };
         rects.push((rc(sb.left, top, right, sb.bottom), state));
         for (r, t) in rects {
-            thin_sunken(dc, &r, k);
-            text(dc, &t, &rc(r.left + self.px(4), r.top, r.right - self.px(2), r.bottom), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, BLACK);
+            if !blue {
+                thin_sunken(dc, &r, k);
+            }
+            text(dc, &t, &rc(r.left + self.px(4), r.top, r.right - self.px(2), r.bottom), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, skin::pick(BLACK, skin::DIM));
         }
-        if grip > 0 {
+        if grip > 0 && !blue {
             // classic striped size grip
             let n = 12;
             let gk = k;
@@ -1798,7 +1935,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let mm = &mut *(lp as *mut MINMAXINFO);
             let l = a.layout();
             let fixed = rh(&l.title) + rh(&l.menubar) + rh(&l.status) + rh(&l.panel) + 2 * l.frame;
-            mm.ptMinTrackSize.x = a.px(440);
+            mm.ptMinTrackSize.x = a.min_width();
             mm.ptMinTrackSize.y = fixed + a.px(if a.cfg.show_panel { 40 } else { 60 });
             0
         }
@@ -1936,6 +2073,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             if wp == TIMER_UI {
                 on_timer();
             }
+            0
+        }
+        WM_COVER => {
+            crate::audio::cover_arrived(wp, lp as *mut _);
             0
         }
         WM_UPDATE => {
@@ -2083,6 +2224,8 @@ unsafe fn on_timer() {
         }
     }
     crate::osd::update(cur);
+    a.hover_tick(cur);
+    crate::audio::tick(cur);
     // tooltip
     panel::tooltip_tick(cur);
     // keep keyboard focus on the main window (mpv's child window may grab it)
@@ -2094,12 +2237,12 @@ unsafe fn on_timer() {
     }
 }
 
-unsafe extern "system" fn video_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+pub unsafe extern "system" fn video_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => {
             let mut r = empty();
             GetClientRect(hwnd, &mut r);
-            fill(wp as HDC, &r, BLACK);
+            fill(wp as HDC, &r, crate::audio::video_bg());
             1
         }
         WM_LBUTTONDBLCLK => {
@@ -2144,6 +2287,8 @@ pub fn run() {
         CoInitializeEx(null(), COINIT_APARTMENTTHREADED as _);
         let cfg = Settings::load();
         i18n::set_zh(cfg.lang_zh);
+        skin::init();
+        skin::set(cfg.skin);
         let args: Vec<String> = std::env::args().skip(1).collect();
 
         if cfg.single_instance {
@@ -2163,10 +2308,11 @@ pub fn run() {
         let hinst = GetModuleHandleW(null()) as HINSTANCE;
         let mut a = Box::new(App::new(hinst, cfg));
         a.set_dpi(GetDpiForSystem());
-        a.icon_big = make_app_icon(2);
-        a.icon_small = make_app_icon(1);
+        a.icon_big = app_icon(GetSystemMetricsForDpi(SM_CXICON, a.dpi));
+        a.icon_small = app_icon(GetSystemMetricsForDpi(SM_CXSMICON, a.dpi));
         register_class(hinst, MAIN_CLASS, Some(main_proc), CS_DBLCLKS, null_mut(), a.icon_big);
         register_class(hinst, VIDEO_CLASS, Some(video_proc), CS_DBLCLKS, GetStockObject(BLACK_BRUSH) as HBRUSH, null_mut());
+        register_class(hinst, crate::audio::CLASS, Some(crate::audio::proc_), CS_DBLCLKS, null_mut(), null_mut());
         register_class(hinst, panel::CLASS, Some(panel::panel_proc), 0, null_mut(), null_mut());
         register_class(hinst, TIP_CLASS, Some(panel::tip_proc), 0, null_mut(), null_mut());
         register_class(hinst, crate::osd::CLASS, Some(crate::osd::proc_), CS_DBLCLKS, null_mut(), null_mut());
@@ -2213,8 +2359,7 @@ pub fn run() {
         if dpi != a.dpi {
             a.set_dpi(dpi);
         }
-        let pref: i32 = 1; // DWMWCP_DONOTROUND
-        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE as u32, &pref as *const i32 as _, 4);
+        skin::corners(hwnd);
         SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, a.icon_big as LPARAM);
         SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, a.icon_small as LPARAM);
         a.video = CreateWindowExW(
@@ -2222,6 +2367,20 @@ pub fn run() {
             wz(VIDEO_CLASS).as_ptr(),
             null(),
             WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+            0,
+            0,
+            10,
+            10,
+            hwnd,
+            null_mut(),
+            hinst,
+            null(),
+        );
+        a.audio.hwnd = CreateWindowExW(
+            WS_EX_ACCEPTFILES,
+            wz(crate::audio::CLASS).as_ptr(),
+            null(),
+            WS_CHILD | WS_CLIPSIBLINGS,
             0,
             0,
             10,
@@ -2246,13 +2405,13 @@ pub fn run() {
             hinst,
             null(),
         );
-        DwmSetWindowAttribute(a.tip, DWMWA_WINDOW_CORNER_PREFERENCE as u32, &pref as *const i32 as _, 4);
+        skin::corners(a.tip);
         DragAcceptFiles(hwnd, 1);
         crate::osd::create(hwnd, hinst);
         crate::zoom::create(hwnd, hinst);
         // no IME on the player windows: single-letter hotkeys (L, S, M...) must work
         // even when a Chinese input method is active
-        for w in [hwnd, a.video, a.panel] {
+        for w in [hwnd, a.video, a.audio.hwnd, a.panel] {
             windows_sys::Win32::UI::Input::Ime::ImmAssociateContextEx(w, std::ptr::null_mut(), 0);
         }
         SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);

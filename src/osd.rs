@@ -12,6 +12,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use crate::app::app;
 use crate::gfx::*;
 use crate::icons;
+use crate::skin;
 use crate::util::*;
 
 pub const CLASS: &str = "AwayMPEG.FsBar";
@@ -179,6 +180,11 @@ unsafe fn paint(hwnd: HWND, hdc: HDC) {
     let b = begin_buf(hdc, cr.right, cr.bottom);
     let dc = b.dc;
     let l = layout(cr.right, cr.bottom);
+    if skin::blue() {
+        paint_blue(dc, &cr, &l);
+        b.finish();
+        return;
+    }
     fill(dc, &cr, rgb(16, 16, 16));
     fillr(dc, 0, 0, cr.right, k, rgb(90, 90, 90));
 
@@ -222,6 +228,30 @@ unsafe fn paint(hwnd: HWND, hdc: HDC) {
         pixmap_center(dc, btn_icon(id), r, ik, btn_enabled(id), if down { k } else { 0 });
     }
     b.finish();
+}
+
+unsafe fn paint_blue(dc: HDC, cr: &RECT, l: &L) {
+    let a = app();
+    let k = a.k;
+    fill(dc, cr, skin::TEXT);
+    let shown = a.seek_drag.unwrap_or(a.time);
+    let old = SelectObject(dc, a.font_bold as HGDIOBJ);
+    let s = if a.loaded { format!("{} / {}", fmt_time(shown), fmt_time(a.dur)) } else { "--:--:-- / --:--:--".to_string() };
+    text(dc, &s, &l.time, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, WHITE);
+    SelectObject(dc, old);
+    skin::slider(dc, &l.track, x_of_t(l, shown, a.dur), a.px(6), a.px(14), k, a.loaded && a.dur > 0.0, a.seek_drag.is_some());
+    for id in 1..=4u8 {
+        let svg = match id {
+            BTN_SNAP => skin::ico::SNAPSHOT,
+            BTN_ZOOM => skin::ico::ZOOM,
+            BTN_SR => skin::ico::SR,
+            _ => skin::ico::EXIT_FULL,
+        };
+        let r = l.rect(id);
+        let st = skin::Btn { off: !btn_enabled(id), down: BTN_DOWN == id && BTN_INSIDE, on: btn_on(id), ..Default::default() };
+        let fg = skin::button(dc, r, a.px(7), k, st);
+        skin::icon(dc, svg, r, a.px(20), fg);
+    }
 }
 
 pub unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

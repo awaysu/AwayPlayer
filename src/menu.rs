@@ -2,7 +2,6 @@
 //! (so Windows 11 never substitutes its rounded modern menus).
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -10,6 +9,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use crate::app::app;
 use crate::gfx::*;
 use crate::icons;
+use crate::skin;
 use crate::util::*;
 
 #[derive(Clone)]
@@ -116,6 +116,9 @@ pub unsafe fn register(hinst: HINSTANCE) {
 fn metrics() -> (i32, i32, i32, i32, i32) {
     let a = app();
     let k = a.k;
+    if skin::blue() {
+        return (a.px(5), a.px(24).max(a.text_h + a.px(8)), a.px(9), a.px(28), a.px(22));
+    }
     let border = 3 * k;
     let item_h = a.px(18).max(a.text_h + a.px(5));
     let sep_h = a.px(8);
@@ -186,8 +189,7 @@ unsafe fn open_level(s: &mut Session, items: Vec<MItem>, x: i32, y: i32, alt_x: 
         a.hinst,
         null(),
     );
-    let pref: i32 = 1; // DWMWCP_DONOTROUND
-    DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE as u32, &pref as *const i32 as _, 4);
+    skin::corners(hwnd);
     let sel = if select_first { items.iter().position(|i| i.selectable()) } else { None };
     s.levels.push(Level { items, hwnd, rect: rc(px_, py, px_ + w, py + h), rows, sel, key_x: border + left + tw + gap });
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -471,6 +473,11 @@ unsafe fn paint_level(hdc: HDC, l: &Level) {
     let b = begin_buf(hdc, w, h);
     let dc = b.dc;
     let full = rc(0, 0, w, h);
+    if skin::blue() {
+        paint_blue(dc, l, &full);
+        b.finish();
+        return;
+    }
     fill(dc, &full, FACE);
     bevel(dc, &full, LIGHT, DKSHADOW, HILITE, SHADOW, k);
     let old = SelectObject(dc, a.font as HGDIOBJ);
@@ -525,4 +532,44 @@ unsafe fn paint_level(hdc: HDC, l: &Level) {
     }
     SelectObject(dc, old);
     b.finish();
+}
+
+unsafe fn paint_blue(dc: HDC, l: &Level, full: &RECT) {
+    let a = app();
+    let k = a.k;
+    fill(dc, full, skin::CARD);
+    ring(dc, full, skin::EDGE, skin::EDGE, k);
+    let old = SelectObject(dc, a.font as HGDIOBJ);
+    let (_, _, _, left, right) = metrics();
+    for (i, it) in l.items.iter().enumerate() {
+        let r = l.rows[i];
+        if let MItem::Sep = it {
+            let y = (r.top + r.bottom) / 2;
+            fillr(dc, r.left + a.px(4), y, r.right - a.px(4), y + k, skin::LINE);
+            continue;
+        }
+        let enabled = matches!(it, MItem::Cmd { enabled: true, .. } | MItem::Sub { enabled: true, .. });
+        if l.sel == Some(i) {
+            skin::round(dc, &r, a.px(5), Some(if enabled { skin::SELECT } else { skin::OFF_BG }), None);
+        }
+        let label = matches!(it, MItem::Label(_));
+        let fg = if enabled { skin::TEXT } else if label { skin::HEAD } else { skin::OFF_TEXT };
+        let fmt = DT_SINGLELINE | DT_VCENTER | DT_LEFT;
+        text(dc, it.text(), &rc(r.left + left, r.top, r.right - right, r.bottom), fmt, fg);
+        let mark = rc(r.left, r.top, r.left + left, r.bottom);
+        match it {
+            MItem::Cmd { key, check, radio, .. } => {
+                text(dc, key, &rc(l.key_x, r.top, r.right - right, r.bottom), fmt | DT_NOPREFIX, if enabled { skin::DIM } else { fg });
+                let on = if enabled { skin::LINK } else { fg };
+                if *check && *radio {
+                    skin::circle(dc, (mark.left + mark.right) / 2, (r.top + r.bottom) / 2, a.px(7), Some(on), None);
+                } else if *check {
+                    skin::icon(dc, skin::ico::CHECK, &mark, a.px(16), on);
+                }
+            }
+            MItem::Sub { .. } => skin::icon(dc, skin::ico::ARROW_RIGHT, &rc(r.right - right, r.top, r.right, r.bottom), a.px(16), if enabled { skin::DIM } else { fg }),
+            _ => {}
+        }
+    }
+    SelectObject(dc, old);
 }

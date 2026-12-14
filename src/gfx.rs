@@ -1,8 +1,11 @@
 //! GDI drawing helpers for the Windows 95 look: bevels, pixel glyphs, LCD fonts.
 #![allow(dead_code)]
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
+use std::sync::Mutex;
+
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::icons;
@@ -379,38 +382,15 @@ impl Buf {
 }
 
 /// Build an HICON from the pixel-art app icon at the given scale.
-pub unsafe fn make_app_icon(scale: i32) -> HICON {
-    let size = 16 * scale;
-    let mut bi: BITMAPINFO = std::mem::zeroed();
-    bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-    bi.bmiHeader.biWidth = size;
-    bi.bmiHeader.biHeight = -size;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    bi.bmiHeader.biCompression = BI_RGB as u32;
-    let mut bits: *mut core::ffi::c_void = null_mut();
-    let screen = GetDC(null_mut());
-    let color = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-    ReleaseDC(null_mut(), screen);
-    let px = bits as *mut u32;
-    for y in 0..size {
-        for x in 0..size {
-            let ch = icons::APP[(y / scale) as usize].as_bytes()[(x / scale) as usize];
-            let v = match icons::app_color(ch) {
-                Some(c) => {
-                    let (r, g, b) = (c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF);
-                    0xFF00_0000 | (r << 16) | (g << 8) | b
-                }
-                None => 0,
-            };
-            *px.add((y * size + x) as usize) = v;
-        }
+/// The application icon embedded in the exe (assets/app.ico, resource 1) at `size` pixels.
+/// Each size is loaded once and kept.
+pub unsafe fn app_icon(size: i32) -> HICON {
+    static CACHE: Mutex<Vec<(i32, usize)>> = Mutex::new(Vec::new());
+    let mut c = CACHE.lock().unwrap();
+    if let Some(&(_, h)) = c.iter().find(|e| e.0 == size) {
+        return h as HICON;
     }
-    let mask_bits = vec![0u8; ((size + 15) / 16 * 2 * size) as usize];
-    let mask = CreateBitmap(size, size, 1, 1, mask_bits.as_ptr() as *const _);
-    let ii = ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
-    let icon = CreateIconIndirect(&ii);
-    DeleteObject(mask as HGDIOBJ);
-    DeleteObject(color as HGDIOBJ);
-    icon
+    let h = LoadImageW(GetModuleHandleW(null()), 1 as *const u16, IMAGE_ICON, size, size, LR_DEFAULTCOLOR) as HICON;
+    c.push((size, h as usize));
+    h
 }

@@ -10,6 +10,7 @@ use crate::app::app;
 use crate::dialog::{self, Dialog, Ev, ID_CANCEL, ID_OK};
 use crate::i18n::tr;
 use crate::icons;
+use crate::skin::Skin;
 use crate::util::*;
 
 fn filter_string() -> Vec<u16> {
@@ -159,7 +160,7 @@ pub fn about() {
         d.label(0, "AwayMPEG Player", 64, 14, 280, 16);
         d.label(0, &format!("{} {}", tr("Version", "版本"), crate::update::VERSION), 64, 32, 280, 16);
         d.label(0, tr("Author: Awaysu", "作者：Awaysu"), 64, 50, 280, 16);
-        d.label(0, "Copyright © 2026 Awaysu. All rights reserved.", 64, 68, 280, 16);
+        d.label(0, tr("Copyright © 2026 Awaysu. License: GNU GPL v3", "Copyright © 2026 Awaysu　授權：GNU GPL v3"), 64, 68, 290, 16);
         d.label(0, crate::update::REPO_URL, 64, 86, 280, 16);
         d.label(0, tr("Retro MPEG / VCD style media player.", "復古 MPEG / VCD 風格媒體播放器。"), 64, 110, 280, 16);
         d.label(0, tr("Playback engine: libmpv (FFmpeg)", "播放核心：libmpv (FFmpeg)"), 64, 128, 280, 16);
@@ -268,7 +269,9 @@ pub fn video_settings() {
 
 // ---------------------------------------------------------------- preferences
 
-const ASSOC_EXTS: [&str; 16] = ["mp4", "mkv", "avi", "mpg", "mpeg", "dat", "vob", "wmv", "mov", "flv", "webm", "ts", "m2ts", "3gp", "mp3", "flac"];
+const ASSOC_EXTS: [&str; 24] = [
+    "mp4", "mkv", "avi", "mpg", "mpeg", "dat", "vob", "wmv", "mov", "flv", "webm", "ts", "m2ts", "3gp", "mp3", "flac", "wav", "wma", "aac", "m4a", "mpa", "mp2", "ogg", "opus",
+];
 
 unsafe fn reg_set(root: HKEY, path: &str, name: Option<&str>, val: &str) -> bool {
     let mut hk: HKEY = null_mut();
@@ -300,7 +303,7 @@ unsafe fn register_assoc(exts: &[&str]) -> bool {
     ok
 }
 
-unsafe fn apply_prefs(d: &Dialog, assoc: bool) {
+unsafe fn apply_prefs(d: &mut Dialog, assoc: bool) {
     let a = app();
     let c = &mut a.cfg;
     c.remember_window = d.checked(101);
@@ -336,6 +339,11 @@ unsafe fn apply_prefs(d: &Dialog, assoc: bool) {
     if zh != crate::i18n::zh() {
         a.set_lang(zh);
     }
+    let skin = if d.checked(110) { Skin::Blue } else { Skin::Classic };
+    let reskin = skin != a.cfg.skin;
+    if reskin {
+        a.set_skin(skin);
+    }
     if assoc {
         let exts: Vec<&str> = ASSOC_EXTS.iter().enumerate().filter(|(i, _)| d.checked(600 + *i as u32)).map(|(_, e)| *e).collect();
         if !exts.is_empty() {
@@ -356,6 +364,9 @@ unsafe fn apply_prefs(d: &Dialog, assoc: bool) {
     }
     a.cfg.save();
     a.inv_all();
+    if reskin {
+        d.reskin(); // "Apply" keeps this dialog open
+    }
 }
 
 pub fn preferences() {
@@ -374,9 +385,12 @@ pub fn preferences() {
         d.check(103, tr("Show recent files", "顯示最近開啟的檔案"), x, 82, w, c.show_recent);
         d.check(104, tr("Allow only one instance", "只允許執行一個程式"), x, 104, w, c.single_instance);
         d.check(105, tr("Minimize to system tray", "最小化至系統匣"), x, 126, w, c.tray);
-        d.group("語言 / Language", x, 158, 380, 64);
+        d.group("語言 / Language", x, 158, 184, 64);
         d.radio(106, 1, "中文 (繁體)", x + 14, 178, 160, c.lang_zh);
         d.radio(107, 1, "English", x + 14, 198, 160, !c.lang_zh);
+        d.group(tr("Skin", "外觀"), x + 196, 158, 184, 64);
+        d.radio(109, 2, tr("Classic Windows 95", "經典 Windows 95"), x + 210, 178, 160, c.skin == Skin::Classic);
+        d.radio(110, 2, tr("Light Blue", "淺藍"), x + 210, 198, 160, c.skin == Skin::Blue);
         d.check(108, tr("Check for updates at startup", "啟動時自動檢查更新"), x, 232, w, c.check_update);
 
         d.page(Some(1));
@@ -413,9 +427,9 @@ pub fn preferences() {
             let row = (i / 4) as i32;
             d.check(600 + i as u32, &format!(".{e}"), x + col * 92, 62 + row * 22, 88, false);
         }
-        d.button(690, tr("Select &All", "全選(&A)"), x, 156, 90, 23, false);
-        d.button(691, tr("Select &None", "全不選(&N)"), x + 96, 156, 90, 23, false);
-        d.label(0, tr("Changes are applied with OK or Apply.", "按下「確定」或「套用」後生效。"), x, 192, w, 16);
+        d.button(690, tr("Select &All", "全選(&A)"), x, 200, 90, 23, false);
+        d.button(691, tr("Select &None", "全不選(&N)"), x + 96, 200, 90, 23, false);
+        d.label(0, tr("Changes are applied with OK or Apply.", "按下「確定」或「套用」後生效。"), x, 232, w, 16);
 
         d.page(None);
         d.button(ID_OK, tr("OK", "確定"), 178, 284, 75, 23, true);

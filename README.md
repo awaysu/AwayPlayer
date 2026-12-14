@@ -14,6 +14,20 @@ target\release\AwayVideoPlayer.exe [影片檔或資料夾]
 
 `lib\libmpv-2.dll` 會在建置時自動複製到 `target\<profile>\`。發佈時請把 `AwayVideoPlayer.exe` 與 `libmpv-2.dll` 放在同一個資料夾。
 
+## 外觀
+
+選單「選項 → 外觀」或「偏好設定 → 一般」可切換，立即生效並記在設定檔（`skin=classic` / `skin=blue`）：
+
+- **淺藍**（預設）：與 AwayMeetingTranslator 相同的配色；圖示在 `assets/icons/`，替換方式見該資料夾的 README
+- **經典 Windows 95**
+
+## 播放聲音檔
+
+支援 MP3、AAC／M4A、WMA、MPA／MP2、FLAC、WAV、OGG、Opus、APE、AC3、DTS 等。影片區會顯示封面、歌名、歌手、專輯與跳動的頻譜：
+
+- 封面取自檔案內嵌的圖片（由 Windows 讀取）；沒有的話找同資料夾的 `cover`／`folder`／`front`／`album`（`.jpg`、`.png`），再沒有就顯示音符。
+- 歌名取自檔案標籤，沒有標籤就用檔名。
+
 ## 快速鍵
 
 | 動作 | 倒轉 | 快轉 |
@@ -54,11 +68,14 @@ target\release\AwayVideoPlayer.exe [影片檔或資料夾]
 |---|---|
 | `src/app.rs` | 主視窗、版面配置、選單內容、快速鍵、mpv 事件與播放指令 |
 | `src/panel.rs` | 控制面板：LCD 顯示器、進度列、按鈕、音量、Tooltip |
+| `src/audio.rs` | 播放聲音檔時的畫面：封面、歌名、頻譜 |
 | `src/menu.rs` | 自繪 Win95 選單（選單列、子選單、鍵盤操作） |
 | `src/dialog.rs` | 自繪對話框元件（按鈕、核取方塊、選項按鈕、分頁、滑桿、清單） |
 | `src/dialogs.rs` | 開啟檔案／網址、偏好設定、影像設定、媒體資訊、關於 |
 | `src/playlist.rs` | 播放清單視窗 |
 | `src/gfx.rs`、`src/icons.rs` | 立體邊框、像素圖示、七段數字與點陣字 |
+| `src/skin.rs`、`assets/icons/` | 「淺藍」外觀：配色、圓角繪圖（GDI+）、SVG 圖示 |
+| `assets/app.ico` | 程式圖示（由 `assets/app.png` 產生），編譯時嵌入執行檔 |
 | `src/mpv.rs` | libmpv 動態載入綁定 |
 | `src/settings.rs` | 設定檔 `%APPDATA%\AwayMPEG\AwayMPEG.ini` |
 
@@ -68,12 +85,14 @@ target\release\AwayVideoPlayer.exe [影片檔或資料夾]
 
 「說明 → 檢查更新」或「關於」視窗中的「檢查更新」按鈕，會向 GitHub 查詢本專案最新的 [Release](https://github.com/awaysu/AwayPlayer/releases)，與目前版本（`Cargo.toml` 的 `version`）比較；有新版本時可直接開啟下載頁面。程式啟動時也會在背景自動檢查（可在「偏好設定 → 一般」關閉），只有發現新版本時才會提示，全螢幕播放中不會打擾。
 
-發佈新版本時：先更新 `Cargo.toml` 的 `version`，再建立名稱為 `v<版本>`（例如 `v1.0.1`）的 GitHub Release，附上 `AwayVideoPlayer.exe` 與 `libmpv-2.dll`。
+發佈新版本時：先更新 `Cargo.toml` 的 `version`，再建立名稱為 `v<版本>`（例如 `v1.0.1`）的 GitHub Release，附上 `AwayVideoPlayer.exe`、`libmpv-2.dll`、`LICENSE` 與 `THIRD-PARTY.md`。
 
 ## 作者與版權
 
 作者：Awaysu（<https://github.com/awaysu>）
 
-Copyright © 2026 Awaysu. All rights reserved.
+Copyright © 2026 Awaysu
 
-播放核心 libmpv／FFmpeg 為其各自作者所有，依其授權條款（LGPL／GPL）散布。
+本程式是自由軟體，以 [GNU GPL 第 3 版](LICENSE)（或任何更新版本）授權，不附任何擔保。
+
+使用到的第三方元件與原始碼位置見 [THIRD-PARTY.md](THIRD-PARTY.md)。發佈執行檔時，請把 `LICENSE` 與 `THIRD-PARTY.md` 一起放進壓縮檔。

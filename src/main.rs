@@ -3,6 +3,7 @@
 //! AwayMPEG Player — a Windows 95 style MPEG / VCD player powered by libmpv.
 
 mod app;
+mod audio;
 mod dialog;
 mod dialogs;
 mod gfx;
@@ -14,6 +15,7 @@ mod osd;
 mod panel;
 mod playlist;
 mod settings;
+mod skin;
 mod sr;
 mod update;
 mod util;

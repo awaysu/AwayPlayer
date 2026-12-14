@@ -13,6 +13,7 @@ use crate::dialogs;
 use crate::gfx::*;
 use crate::i18n::tr;
 use crate::icons;
+use crate::skin;
 use crate::util::*;
 
 pub const CLASS: &str = "AwayMPEG.Panel";
@@ -43,24 +44,25 @@ pub struct PL {
 pub fn layout(w: i32) -> PL {
     let a = app();
     let p = |v: i32| a.px(v);
-    let pad = p(4);
-    let lcd = rc(pad, pad, w - pad, pad + p(44));
+    let b = |classic: i32, blue: i32| a.px(skin::pick(classic, blue));
+    let pad = b(4, 6);
+    let lcd = rc(pad, pad, w - pad, pad + b(44, 54));
     let seek = rc(pad, lcd.bottom + p(4), w - pad, lcd.bottom + p(4) + p(18));
     let tcy = seek.top + rh(&seek) / 2;
     let track = rc(seek.left, tcy - p(5), seek.right, tcy - p(5) + p(10));
     let row = seek.bottom + p(4);
-    let rowh = p(28);
-    let bw = p(28);
-    let bh = p(24);
-    let gap = p(2);
+    let rowh = b(28, 32);
+    let bw = b(28, 32);
+    let bh = b(24, 32);
+    let gap = b(2, 4);
     let by = row + (rowh - bh) / 2;
     let mut btns = [empty(); NBTN];
     let mut x = pad;
     for i in 0..NBTN {
         if i == B_PREV || i == B_SNAP {
-            x += p(8);
+            x += b(8, 13);
         }
-        let (ww, yy, hh) = if i == B_PLAY { (p(40), row, rowh) } else { (bw, by, bh) };
+        let (ww, yy, hh) = if i == B_PLAY { (b(40, 44), row, rowh) } else { (bw, by, bh) };
         btns[i] = rc(x, yy, x + ww, yy + hh);
         x += ww;
         if i != B_OPEN && i != B_NEXT {
@@ -91,7 +93,7 @@ pub fn height() -> i32 {
 }
 
 fn thumb_w() -> i32 {
-    app().px(11)
+    app().px(skin::pick(11, 14))
 }
 
 fn seek_x(pl: &PL, t: f64, dur: f64) -> i32 {
@@ -119,14 +121,17 @@ pub fn thumb_pos() -> i32 {
     seek_x(&pl, a.time, a.dur)
 }
 
+fn vol_thumb_w() -> i32 {
+    app().px(skin::pick(7, 14))
+}
 fn vol_x(pl: &PL, v: f64) -> i32 {
-    let tw = app().px(7);
+    let tw = vol_thumb_w();
     let x0 = pl.vtrack.left + tw / 2;
     let x1 = pl.vtrack.right - tw / 2;
     x0 + ((x1 - x0) as f64 * (v / 100.0).clamp(0.0, 1.0)).round() as i32
 }
 fn vol_v(pl: &PL, x: i32) -> f64 {
-    let tw = app().px(7);
+    let tw = vol_thumb_w();
     let x0 = pl.vtrack.left + tw / 2;
     let x1 = pl.vtrack.right - tw / 2;
     ((x - x0) as f64 / (x1 - x0).max(1) as f64).clamp(0.0, 1.0) * 100.0
@@ -207,6 +212,11 @@ unsafe fn paint(hdc: HDC, w: i32, h: i32) {
     let k = a.k;
     let b = begin_buf(hdc, w, h);
     let dc = b.dc;
+    if skin::blue() {
+        paint_blue(dc, w, h);
+        b.finish();
+        return;
+    }
     fill(dc, &rc(0, 0, w, h), FACE);
     let pl = layout(w);
     if a.fullscreen {
@@ -281,6 +291,153 @@ unsafe fn paint(hdc: HDC, w: i32, h: i32) {
         }
     }
     b.finish();
+}
+
+fn btn_svg(i: usize) -> &'static str {
+    use skin::ico::*;
+    match i {
+        B_OPEN => OPEN,
+        B_PREV => PREV,
+        B_PLAY => PLAY,
+        B_PAUSE => PAUSE,
+        B_STOP => STOP,
+        B_NEXT => NEXT,
+        B_SNAP => SNAPSHOT,
+        B_ZOOM => ZOOM,
+        B_SR => SR,
+        B_FULL => FULL,
+        B_LIST => PLAYLIST,
+        _ => EDIT,
+    }
+}
+
+unsafe fn paint_blue(dc: HDC, w: i32, h: i32) {
+    let a = app();
+    let k = a.k;
+    fill(dc, &rc(0, 0, w, h), skin::BAR);
+    let pl = layout(w);
+    paint_card(dc, &pl.lcd);
+
+    let shown_t = a.seek_drag.unwrap_or(a.time);
+    skin::slider(dc, &pl.track, seek_x(&pl, shown_t, a.dur), a.px(6), thumb_w(), k, a.loaded && a.dur > 0.0, a.seek_drag.is_some());
+
+    for i in 0..NBTN {
+        let r = pl.btns[i];
+        if i == B_PREV || i == B_SNAP {
+            // thin line between the button groups
+            let x = (pl.btns[i - 1].right + r.left) / 2;
+            fillr(dc, x, r.top + a.px(7), x + k, r.bottom - a.px(7), skin::EDGE);
+        }
+        let st = skin::Btn {
+            off: !btn_enabled(i),
+            hot: a.tip_btn == Some(i) && a.p_pressed.is_none(),
+            down: a.p_pressed == Some(i) && a.p_inside,
+            on: btn_toggled(i),
+            focus: false,
+        };
+        let fg = skin::button(dc, &r, a.px(7), k, st);
+        skin::icon(dc, btn_svg(i), &r, a.px(20), fg);
+    }
+
+    if !is_empty(&pl.vtrack) {
+        let (svg, c) = if a.muted { (skin::ico::MUTE, skin::DANGER) } else { (skin::ico::VOLUME, skin::TEXT) };
+        skin::icon(dc, svg, &pl.spk, a.px(20), c);
+        skin::slider(dc, &pl.vtrack, vol_x(&pl, a.volume), a.px(6), vol_thumb_w(), k, true, a.vol_drag);
+    }
+}
+
+/// Blue skin: the white card with the same information as the LCD.
+unsafe fn paint_card(dc: HDC, r: &RECT) {
+    let a = app();
+    let k = a.k;
+    skin::round(dc, r, a.px(7), Some(skin::CARD), Some((skin::LINE, k)));
+    let inner = rc(r.left + a.px(12), r.top + a.px(2), r.right - a.px(12), r.bottom - a.px(4));
+    let mid = r.top + a.px(33);
+    let (row1, row2) = (rc(inner.left, inner.top, inner.right, mid), rc(inner.left, mid, inner.right, inner.bottom));
+    let one = DT_SINGLELINE | DT_NOPREFIX;
+
+    // time / total
+    let cur = if a.loaded { fmt_time(a.seek_drag.unwrap_or(a.time)) } else { "--:--:--".to_string() };
+    let total = if a.loaded && a.dur > 0.0 { fmt_time(a.dur) } else { "--:--:--".to_string() };
+    let old = SelectObject(dc, a.font_time as HGDIOBJ);
+    let (tw, _) = text_size(dc, &cur, DT_NOPREFIX);
+    text(dc, &cur, &row1, one | DT_LEFT | DT_VCENTER, if a.loaded { skin::TEXT } else { skin::OFF_TEXT });
+    SelectObject(dc, a.font_list as HGDIOBJ);
+    let total = format!("/ {total}");
+    let (ow, _) = text_size(dc, &total, DT_NOPREFIX);
+    let tx = row1.left + tw + a.px(8);
+    text(dc, &total, &rc(tx, row1.top + a.px(5), row1.right, row1.bottom), one | DT_LEFT | DT_VCENTER, skin::DIM);
+
+    // state, with the format in a badge left of it
+    let (state, dot) = if !a.loaded {
+        (if a.playlist.is_empty() { tr("No file", "未開啟檔案") } else { tr("Stopped", "停止") }.to_string(), skin::OFF_TEXT)
+    } else if a.stopped {
+        (tr("Stopped", "停止").to_string(), skin::OFF_TEXT)
+    } else if a.eof {
+        (tr("Finished", "播放完畢").to_string(), skin::OFF_TEXT)
+    } else if a.paused {
+        (tr("Paused", "暫停").to_string(), skin::ACCENT)
+    } else if (a.speed - 1.0).abs() > 0.01 {
+        (format!("{} {}x", tr("Playing", "播放中"), fmt_speed(a.speed)), skin::STRONG)
+    } else {
+        (tr("Playing", "播放中").to_string(), skin::STRONG)
+    };
+    SelectObject(dc, a.font_bold as HGDIOBJ);
+    let (sw, _) = text_size(dc, &state, DT_NOPREFIX);
+    let sx = row1.right - sw;
+    text(dc, &state, &row1, one | DT_RIGHT | DT_VCENTER, skin::HEAD);
+    let cy = (row1.top + row1.bottom) / 2;
+    skin::circle(dc, sx - a.px(10), cy, a.px(8), Some(dot), None);
+    let fmt = a.fmt_name();
+    if a.loaded && !fmt.is_empty() {
+        let (fw, fh) = text_size(dc, &fmt, DT_NOPREFIX);
+        let bx = sx - a.px(24);
+        let badge = rc(bx - fw - a.px(12), cy - fh / 2 - a.px(2), bx, cy + fh / 2 + a.px(2));
+        if badge.left > tx + ow + a.px(10) {
+            skin::round(dc, &badge, a.px(5), Some(skin::CHIP), Some((skin::LINE, k)));
+            text(dc, &fmt, &badge, one | DT_CENTER | DT_VCENTER, skin::HEAD);
+        }
+    }
+
+    // second row: picture / codec on the left, message or track and volume on the right
+    SelectObject(dc, a.font as HGDIOBJ);
+    let (right, color) = match &a.lcd_msg {
+        Some((m, t)) if t.elapsed() < Duration::from_millis(1800) => (m.clone(), skin::LINK),
+        _ => {
+            let mut v = Vec::new();
+            if a.cfg.repeat {
+                v.push(tr("Repeat", "重複播放").to_string());
+            }
+            if let Some(c) = a.cur.filter(|_| !a.playlist.is_empty()) {
+                v.push(format!("{} / {}", c + 1, a.playlist.len()));
+            }
+            v.push(if a.muted { tr("Mute", "靜音").to_string() } else { format!("{} {}%", tr("Vol", "音量"), a.volume.round() as i64) });
+            (v.join("   "), skin::DIM)
+        }
+    };
+    let (rw_, _) = text_size(dc, &right, DT_NOPREFIX);
+    text(dc, &right, &row2, one | DT_RIGHT | DT_VCENTER, color);
+    let left = if a.loaded { info_line("   ") } else { "AwayMPEG Player".to_string() };
+    text(dc, &left, &rc(row2.left, row2.top, row2.right - rw_ - a.px(10), row2.bottom), one | DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS, skin::DIM);
+    SelectObject(dc, old);
+}
+
+/// Picture size, frame rate and codecs of the open file.
+fn info_line(sep: &str) -> String {
+    let a = app();
+    let mut v = Vec::new();
+    if a.vw > 0 && a.vh > 0 {
+        v.push(format!("{}X{}", a.vw, a.vh));
+    }
+    if a.fps > 0.0 {
+        v.push(format!("{:.2}FPS", a.fps).replace(".00", ""));
+    }
+    for c in [codec_short(&a.vcodec), codec_short(&a.acodec)] {
+        if !c.is_empty() {
+            v.push(c);
+        }
+    }
+    v.join(sep)
 }
 
 unsafe fn paint_lcd(dc: HDC, r: &RECT) {
@@ -362,22 +519,7 @@ unsafe fn paint_lcd(dc: HDC, r: &RECT) {
     }
     // bottom row: info or message
     let left_txt = if a.loaded {
-        let mut v = Vec::new();
-        if a.vw > 0 && a.vh > 0 {
-            v.push(format!("{}X{}", a.vw, a.vh));
-        }
-        if a.fps > 0.0 {
-            v.push(format!("{:.2}FPS", a.fps).replace(".00", ""));
-        }
-        let vc = codec_short(&a.vcodec);
-        if !vc.is_empty() {
-            v.push(vc);
-        }
-        let ac = codec_short(&a.acodec);
-        if !ac.is_empty() {
-            v.push(ac);
-        }
-        v.join("  ")
+        info_line("  ")
     } else {
         "AWAYMPEG PLAYER".to_string()
     };
@@ -486,6 +628,9 @@ pub unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
                 if hb != a.tip_btn {
                     hide_tip();
                     a.tip_btn = hb;
+                    if skin::blue() {
+                        a.inv_panel(); // hover highlight
+                    }
                     a.tip_since = Instant::now();
                 }
             }
@@ -526,6 +671,9 @@ pub unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
         WM_MOUSELEAVE => {
             a.tip_btn = None;
             hide_tip();
+            if skin::blue() {
+                a.inv_panel();
+            }
             0
         }
         WM_RBUTTONUP => {
@@ -569,8 +717,8 @@ pub unsafe fn tooltip_tick(cur: POINT) {
         let (tw, th) = text_size(dc, &a.tip_text, DT_NOPREFIX);
         SelectObject(dc, old);
         ReleaseDC(a.tip, dc);
-        let w = tw + a.px(8);
-        let h = th + a.px(4);
+        let w = tw + a.px(skin::pick(8, 16));
+        let h = th + a.px(skin::pick(4, 8));
         SetWindowPos(a.tip, HWND_TOPMOST, cur.x, cur.y + a.px(20), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         InvalidateRect(a.tip, null(), 0);
         a.tip_shown = true;
@@ -589,10 +737,11 @@ pub unsafe extern "system" fn tip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             let hdc = BeginPaint(hwnd, &mut ps);
             let mut r = empty();
             GetClientRect(hwnd, &mut r);
-            fill(hdc, &r, TIP_BG);
-            ring(hdc, &r, BLACK, BLACK, 1);
+            fill(hdc, &r, skin::pick(TIP_BG, skin::CARD));
+            let edge = skin::pick(BLACK, skin::EDGE);
+            ring(hdc, &r, edge, edge, 1);
             let old = SelectObject(hdc, a.font as HGDIOBJ);
-            text(hdc, &a.tip_text, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, BLACK);
+            text(hdc, &a.tip_text, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, skin::pick(BLACK, skin::TEXT));
             SelectObject(hdc, old);
             EndPaint(hwnd, &ps);
             0
