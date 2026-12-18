@@ -1,5 +1,5 @@
 //! Fullscreen on-screen bar: a semi-transparent seek bar plus snapshot / zoom / super
-//! resolution / "exit fullscreen" buttons that appear while the mouse is at the bottom of the video and fades away when it leaves.
+//! resolution / "exit fullscreen" buttons and a play/pause button that appear while the mouse is at the bottom of the video and fades away when it leaves.
 
 use std::ptr::{null, null_mut};
 use std::time::Instant;
@@ -27,6 +27,15 @@ const BTN_SNAP: u8 = 1;
 const BTN_ZOOM: u8 = 2;
 const BTN_SR: u8 = 3;
 const BTN_EXIT: u8 = 4;
+/// play / pause, at the left end of the bar
+const BTN_PLAY: u8 = 5;
+const NBTN: usize = 5;
+
+/// something is playing (the play/pause button shows "pause")
+fn playing() -> bool {
+    let a = app();
+    a.loaded && !a.paused && !a.stopped && !a.eof
+}
 
 pub unsafe fn create(owner: HWND, hinst: HINSTANCE) {
     HWND_BAR = CreateWindowExW(
@@ -54,8 +63,9 @@ fn bar_h() -> i32 {
 struct L {
     time: RECT,
     track: RECT,
-    /// snapshot, zoom, super resolution, exit fullscreen (left to right, at the right end)
-    btns: [RECT; 4],
+    /// snapshot, zoom, super resolution, exit fullscreen (left to right, at the right end),
+    /// then play/pause (at the left end)
+    btns: [RECT; NBTN],
 }
 
 impl L {
@@ -72,6 +82,8 @@ fn btn_icon(id: u8) -> &'static [&'static str] {
         BTN_SNAP => icons::CAMERA,
         BTN_ZOOM => icons::ZOOM,
         BTN_SR => icons::SR,
+        BTN_PLAY if playing() => icons::PAUSE,
+        BTN_PLAY => icons::PLAY,
         _ => icons::EXIT_FULL,
     }
 }
@@ -80,6 +92,7 @@ fn btn_enabled(id: u8) -> bool {
     match id {
         BTN_SNAP => crate::zoom::available(),
         BTN_ZOOM => crate::zoom::available() || crate::zoom::active(),
+        BTN_PLAY => app().loaded,
         _ => true,
     }
 }
@@ -98,15 +111,17 @@ fn layout(w: i32, h: i32) -> L {
     let p = |v| a.px(v);
     let bs = h - p(10);
     let top = (h - bs) / 2;
-    let mut btns = [empty(); 4];
+    let mut btns = [empty(); NBTN];
     let mut right = w - p(8);
     for i in (0..4).rev() {
         btns[i] = rc(right - bs, top, right, top + bs);
         // a wider gap separates "exit fullscreen" from the other three
         right = btns[i].left - if i == BTN_EXIT as usize - 1 { p(10) } else { p(4) };
     }
+    btns[BTN_PLAY as usize - 1] = rc(p(8), top, p(8) + bs, top + bs);
     let tw = p(150);
-    let time = rc(p(10), 0, p(10) + tw, h);
+    let tl = p(8) + bs + p(10);
+    let time = rc(tl, 0, tl + tw, h);
     let cy = h / 2;
     let track = rc(time.right + p(8), cy - p(5), btns[0].left - p(14), cy + p(5));
     L { time, track, btns }
@@ -215,7 +230,7 @@ unsafe fn paint(hwnd: HWND, hdc: HDC) {
 
     // buttons
     let ik = (a.s * 1.6).floor().max(1.0) as i32;
-    for id in 1..=4u8 {
+    for id in 1..=NBTN as u8 {
         let r = l.rect(id);
         let held = BTN_DOWN == id && BTN_INSIDE;
         let down = held || btn_on(id);
@@ -240,8 +255,10 @@ unsafe fn paint_blue(dc: HDC, cr: &RECT, l: &L) {
     text(dc, &s, &l.time, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, WHITE);
     SelectObject(dc, old);
     skin::slider(dc, &l.track, x_of_t(l, shown, a.dur), a.px(6), a.px(14), k, a.loaded && a.dur > 0.0, a.seek_drag.is_some());
-    for id in 1..=4u8 {
+    for id in 1..=NBTN as u8 {
         let svg = match id {
+            BTN_PLAY if playing() => skin::ico::PAUSE,
+            BTN_PLAY => skin::ico::PLAY,
             BTN_SNAP => skin::ico::SNAPSHOT,
             BTN_ZOOM => skin::ico::ZOOM,
             BTN_SR => skin::ico::SR,
@@ -319,6 +336,7 @@ pub unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         BTN_SNAP => crate::dialogs::snapshot(),
                         BTN_ZOOM => crate::zoom::toggle(),
                         BTN_SR => crate::sr::toggle(),
+                        BTN_PLAY => a.play_pause(),
                         _ => {
                             ShowWindow(hwnd, SW_HIDE);
                             a.toggle_fullscreen();

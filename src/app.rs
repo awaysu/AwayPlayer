@@ -159,6 +159,8 @@ pub struct App {
     pub time: f64,
     pub dur: f64,
     pub paused: bool,
+    /// the last single click on the fullscreen video toggled play/pause (undone by a double-click)
+    pub click_paused: bool,
     pub stopped: bool,
     pub eof: bool,
     pub volume: f64,
@@ -257,6 +259,7 @@ impl App {
             time: 0.0,
             dur: 0.0,
             paused: false,
+            click_paused: false,
             stopped: false,
             eof: false,
             volume: vol,
@@ -1826,15 +1829,16 @@ impl App {
             // edit mode: Up/Down switch to the previous/next file of the shown list
             VK_UP if !alt && playlist::edit_open() => playlist::step(-1),
             VK_DOWN if !alt && playlist::edit_open() => playlist::step(1),
-            // fullscreen with the playlist shown: Up/Down switch to the previous/next entry
-            VK_UP if !alt && self.fullscreen && !self.playlist_wnd.is_null() => {
+            // playlist shown (any window mode): Up/Down switch to the previous/next entry,
+            // the same as inside the list, whichever window has the keyboard focus
+            VK_UP if !alt && !self.playlist_wnd.is_null() => {
                 if let Some(c) = self.cur {
                     if c > 0 {
                         self.play_index(c - 1);
                     }
                 }
             }
-            VK_DOWN if !alt && self.fullscreen && !self.playlist_wnd.is_null() => {
+            VK_DOWN if !alt && !self.playlist_wnd.is_null() => {
                 if let Some(c) = self.cur {
                     if c + 1 < self.playlist.len() {
                         self.play_index(c + 1);
@@ -2246,11 +2250,22 @@ pub unsafe extern "system" fn video_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
             1
         }
         WM_LBUTTONDBLCLK => {
-            app().toggle_fullscreen();
+            let a = app();
+            // the first click of the double-click toggled play/pause: undo it
+            if std::mem::take(&mut a.click_paused) {
+                a.play_pause();
+            }
+            a.toggle_fullscreen();
             0
         }
         WM_LBUTTONDOWN => {
-            SetFocus(app().hwnd);
+            let a = app();
+            SetFocus(a.hwnd);
+            // fullscreen: a single click on the picture toggles play/pause
+            a.click_paused = a.fullscreen && a.loaded && !a.stopped && !a.eof;
+            if a.click_paused {
+                a.play_pause();
+            }
             0
         }
         WM_RBUTTONUP => {
