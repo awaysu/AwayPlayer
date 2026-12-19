@@ -33,17 +33,20 @@ AwayMPEG Player（執行檔 `AwayVideoPlayer.exe`）：Rust + 純 Win32 自繪�
 
 - GPL-3.0-or-later。附帶的 libmpv 視為 GPL 版本，所以整個程式採 GPL；第三方元件列在 `THIRD-PARTY.md`，新增元件要補上。
 - 發佈檔要含 `AwayVideoPlayer.exe`、`libmpv-2.dll`、`LICENSE`、`THIRD-PARTY.md`。
+- 打包：`sh installer/build.sh` → `target/dist/` 的安裝檔與免安裝 zip，用憑證存放區的 `CN=Awaysu` 簽章。
+- 網站頁面 `https://www.awaysu.cc/software/awayplayer`（代號 `awayplayer`），上傳方式見 `awaysu/software-web` 的 `readme_for_program.txt`；密碼絕不印出、不進版控。
 - 版本號在 `Cargo.toml`，Release 的 tag 為 `v<版本>`（程式的檢查更新靠它）。
 - 推送、發 Release 前先問使用者。
 
 ## 變更記錄
 
-### 未發佈（2026-12-14，`Cargo.toml` 仍是 1.0.0）
+### 1.1.0（2026-12-19）
 
 - 新增淺藍外觀並設為預設，可在「選項 → 外觀」或偏好設定切換。
 - 換新的程式圖示，並首次嵌入 exe。
 - 聲音檔顯示封面、歌名、歌手、專輯與頻譜；支援 `.mpa`；檔案關聯增加 8 種聲音格式。
 - 授權改為 GPL v3，加入 `LICENSE`、`THIRD-PARTY.md`。
+- 編輯模式：1~6 清單右鍵「取消」記錄；每個資料夾記住最後編輯的檔案（`edit_last*`），沒開檔案時按編輯模式會接續；「編輯名稱」可逐一關閉分類（`edit_on*`）。
 - 量過「啟動到第一個影片畫面」的時間，與 1.0.0 沒有差別。
 
 待確認：
@@ -51,4 +54,4 @@ AwayMPEG Player（執行檔 `AwayVideoPlayer.exe`）：Rust + 純 Win32 自繪�
 - 頻譜只用合成音測過，真實音樂的跳動幅度要不要調，等使用者回覆（`audio::graph` 的 `ascale`、`averaging`）。
 - Big5 標籤只有單元測試，沒有用真的舊 MP3 試過。
 - 淺藍外觀的按鈕提示框沒有截圖確認過。
-- 提議以 1.1.0 發佈，使用者尚未同意；1.0.0 的下載檔沒有附授權文件。
+- GitHub 上 1.0.0 的下載檔沒有附授權文件（1.1.0 起有附）。

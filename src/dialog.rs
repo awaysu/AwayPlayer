@@ -53,6 +53,8 @@ pub enum Ev {
     Click(u32),
     Change(u32),
     Activate(u32),
+    /// right click on a list row: (list id, row)
+    Context(u32, usize),
 }
 
 pub type Handler = Box<dyn FnMut(&mut Dialog, Ev)>;
@@ -195,6 +197,15 @@ impl Dialog {
             _ => None,
         }
     }
+    /// Run a popup menu at a screen position on behalf of this window.
+    pub unsafe fn popup(&self, items: Vec<crate::menu::MItem>, pt: POINT) -> Option<u32> {
+        // the popup closes as soon as its owner is not the active window: a pinned window
+        // (playlist beside a maximized / fullscreen player) never activates, so the popup
+        // must belong to the window that is active, normally the player
+        let active = GetActiveWindow();
+        let owner = if active.is_null() { self.hwnd } else { active };
+        crate::menu::run(owner, None, Some(pt), &|_| items.clone(), &|_| {})
+    }
     /// Open the popup list of a drop-down below it; a pick fires Ev::Change.
     unsafe fn drop_down(&mut self, i: usize) {
         let r = self.px_rect(i);
@@ -206,12 +217,7 @@ impl Dialog {
             items.iter().enumerate().map(|(n, t)| crate::menu::MItem::cmd(&t.replace('&', "&&"), "", n as u32 + 1).radio(*sel == Some(n))).collect();
         let mut pt = POINT { x: r.left, y: r.bottom };
         ClientToScreen(self.hwnd, &mut pt);
-        // the popup closes as soon as its owner is not the active window: a pinned window
-        // (playlist beside a maximized / fullscreen player) never activates, so the popup
-        // must belong to the window that is active, normally the player
-        let active = GetActiveWindow();
-        let owner = if active.is_null() { self.hwnd } else { active };
-        let pick = crate::menu::run(owner, None, Some(pt), &|_| mi.clone(), &|_| {});
+        let pick = self.popup(mi, pt);
         if let Some(c) = pick {
             let id = self.ws[i].id;
             if let Kind::Combo { sel, .. } = &mut self.ws[i].kind {
@@ -1042,6 +1048,10 @@ unsafe extern "system" fn dlg_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             mouse_up(d, x_of(lp), y_of(lp));
             0
         }
+        WM_RBUTTONUP => {
+            right_click(d, x_of(lp), y_of(lp));
+            0
+        }
         WM_CAPTURECHANGED => {
             d.size_drag = None;
             d.pressed = None;
@@ -1172,6 +1182,22 @@ unsafe fn mouse_down(d: &mut Dialog, x: i32, y: i32, dbl: bool) {
             }
             _ => {}
         }
+    }
+}
+
+unsafe fn right_click(d: &mut Dialog, x: i32, y: i32) {
+    let hit = (0..d.ws.len()).find(|&i| d.visible(i) && d.ws[i].enabled && matches!(d.ws[i].kind, Kind::List { .. }) && pt_in(&d.px_rect(i), x, y));
+    let Some(i) = hit else { return };
+    let (inner, row_h, vis, sb) = d.list_metrics(i);
+    if !pt_in(&inner, x, y) || (sb && x >= inner.right - app().px(16)) {
+        return;
+    }
+    let Kind::List { items, top, .. } = &d.ws[i].kind else { return };
+    let line = ((y - inner.top) / row_h) as usize;
+    let row = *top + line;
+    if line < vis && row < items.len() {
+        let id = d.ws[i].id;
+        d.fire(Ev::Context(id, row));
     }
 }
 

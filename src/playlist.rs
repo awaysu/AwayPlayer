@@ -43,6 +43,13 @@ pub fn toggle_edit() {
         close();
     } else {
         open(true);
+        // nothing open yet: continue where the last editing session ended
+        let a = app();
+        if a.playlist.is_empty() {
+            if let Some(p) = a.cfg.edit_last.first().cloned() {
+                unsafe { resume_in(&parent_dir(&p)) };
+            }
+        }
     }
 }
 
@@ -361,6 +368,38 @@ fn save_tags() {
     let _ = if text.is_empty() { std::fs::remove_file(tags_path()).or(Ok::<(), std::io::Error>(())) } else { std::fs::write(tags_path(), text) };
 }
 
+/// Remember the playing file as the place to continue editing from.
+pub fn remember() {
+    let a = app();
+    if !edit_open() {
+        return;
+    }
+    if let Some(p) = a.cur.and_then(|i| a.playlist.get(i)).filter(|p| !is_url(p)).cloned() {
+        if a.cfg.edit_last.first() != Some(&p) {
+            a.cfg.set_edit_last(&p);
+            a.cfg.save();
+        }
+    }
+}
+
+/// Open a folder at the file edited last there (gone: at the first file without a record).
+/// Returns false when the folder has no playable files.
+unsafe fn resume_in(dir: &str) -> bool {
+    let a = app();
+    let list = scan_folder(dir);
+    if list.is_empty() {
+        return false;
+    }
+    let last = a.cfg.edit_last_in(dir).and_then(|l| list.iter().position(|p| p.eq_ignore_ascii_case(l)));
+    let at = last.or_else(|| list.iter().position(|p| tag_of(p) == 0)).unwrap_or(0);
+    if a.cfg.remember_folder {
+        a.cfg.last_folder = dir.to_string();
+    }
+    a.playlist = list;
+    a.play_index(at);
+    true
+}
+
 fn tag_of(path: &str) -> u8 {
     app().tags.get(path).copied().unwrap_or(0)
 }
@@ -431,7 +470,7 @@ unsafe fn fill_edit(d: &mut Dialog) {
     d.set_combo(DIRS, dirs, sel);
     for n in 1..=6u32 {
         d.set_text(CAT + n, &cat_label(n as u8));
-        d.set_enabled(CAT + n, !a.playlist.is_empty());
+        d.set_enabled(CAT + n, !a.playlist.is_empty() && a.cfg.edit_on[n as usize - 1]);
     }
 }
 
@@ -472,6 +511,7 @@ unsafe fn build_edit() -> Box<Dialog> {
                     a.play_index(i);
                 }
             }
+            Ev::Context(LIST, row) => row_menu(d, row),
             Ev::Change(VIEW) => {
                 a.edit_view = d.combo_sel(VIEW).unwrap_or(0).min(VIEW_ALL as usize) as u8;
                 d.set_list_sel(LIST, None);
@@ -480,8 +520,8 @@ unsafe fn build_edit() -> Box<Dialog> {
             Ev::Click(c) if (CAT + 1..=CAT + 6).contains(&c) => assign_in(d, (c - CAT) as u8),
             Ev::Change(DIRS) => {
                 if let Some(dir) = d.combo_sel(DIRS).and_then(|s| a.cfg.recent_dirs.get(s).cloned()) {
-                    if !dir.eq_ignore_ascii_case(&list_dir()) {
-                        a.open_folder(&dir);
+                    if !dir.eq_ignore_ascii_case(&list_dir()) && !resume_in(&dir) {
+                        a.open_folder(&dir); // reports the empty folder
                     }
                     fill_edit(d);
                 }
@@ -509,6 +549,26 @@ unsafe fn build_edit() -> Box<Dialog> {
         }
     });
     d
+}
+
+/// Right click on a file recorded for 1-6: "Cancel" drops the record, so the file is back
+/// in the original folder's list.
+unsafe fn row_menu(d: &mut Dialog, row: usize) {
+    let a = app();
+    let Some(path) = view_rows().get(row).and_then(|&i| a.playlist.get(i)).cloned() else { return };
+    if tag_of(&path) == 0 {
+        return;
+    }
+    let mut pt = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
+    d.set_list_sel(LIST, Some(row)); // shows which file the menu is for
+    let pick = d.popup(vec![crate::menu::MItem::cmd(tr("&Cancel", "取消(&C)"), "", 1)], pt);
+    d.set_list_sel(LIST, None);
+    if pick.is_some() {
+        app().tags.remove(&path);
+        save_tags();
+        fill_edit(d);
+    }
 }
 
 /// Up / Down in edit mode: play the previous / next file of the current view.
@@ -547,6 +607,10 @@ pub fn assign(n: u8) {
 /// file, playback moves on to the next file of the current view.
 unsafe fn assign_in(d: &mut Dialog, n: u8) {
     let a = app();
+    if !a.cfg.edit_on[n as usize - 1] {
+        a.lcd(&format!("{n}: OFF"));
+        return;
+    }
     let rows = view_rows();
     let Some(i) = d.list_sel(LIST).and_then(|s| rows.get(s).copied()).or(a.cur) else { return };
     let Some(path) = a.playlist.get(i).cloned() else { return };
@@ -555,6 +619,7 @@ unsafe fn assign_in(d: &mut Dialog, n: u8) {
     }
     a.tags.insert(path, n);
     save_tags();
+    remember();
     d.set_list_sel(LIST, None);
     a.lcd(&format!("> {}", a.cfg.edit_names[n as usize - 1]));
     if a.cur == Some(i) {
@@ -574,24 +639,28 @@ fn safe_name(s: &str, fallback: &str) -> String {
     if t.is_empty() { fallback.to_string() } else { t }
 }
 
-/// Edit Names: rename categories 1-6 (used as folder names by Run).
+/// Edit Names: rename categories 1-6 (used as folder names by Run) and choose which of them
+/// accept new records.
 unsafe fn edit_names() {
+    const W: i32 = 330;
     let a = app();
-    let mut d = Dialog::new(tr("Edit Names", "編輯名稱"), 260, 6 * 28 + 52);
+    let mut d = Dialog::new(tr("Edit Names", "編輯名稱"), W, 6 * 28 + 52);
     for i in 0..6 {
         let y = 12 + i as i32 * 28;
         d.label(0, &format!("{}:", i + 1), 12, y + 4, 22, 16);
         d.edit(100 + i as u32, &a.cfg.edit_names[i], 36, y, 212, 22, false, false);
+        d.check(200 + i as u32, tr("Record", "開啟"), 258, y + 3, 64, a.cfg.edit_on[i]);
     }
     let by = 12 + 6 * 28 + 8;
-    d.button(dialog::ID_OK, tr("OK", "確定"), 260 - 12 - 75 - 6 - 75, by, 75, 23, true);
-    d.button(ID_CANCEL, tr("Cancel", "取消"), 260 - 12 - 75, by, 75, 23, false);
+    d.button(dialog::ID_OK, tr("OK", "確定"), W - 12 - 75 - 6 - 75, by, 75, 23, true);
+    d.button(ID_CANCEL, tr("Cancel", "取消"), W - 12 - 75, by, 75, 23, false);
     // the edit boxes must be read on OK, before the window (and its edit boxes) goes away
     d.on(|d, e| match e {
         Ev::Click(dialog::ID_OK) => {
             let a = app();
             for i in 0..6 {
                 a.cfg.edit_names[i] = safe_name(&d.text_of(100 + i as u32), &(i + 1).to_string());
+                a.cfg.edit_on[i] = d.checked(200 + i as u32);
             }
             a.cfg.save();
             d.close(dialog::ID_OK);

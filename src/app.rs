@@ -748,6 +748,7 @@ impl App {
                 self.cfg.add_recent_dir(&parent_dir(&p));
             }
         }
+        playlist::remember();
         self.update_title();
         playlist::refresh();
         self.inv_all();

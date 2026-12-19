@@ -80,13 +80,19 @@ target\release\AwayVideoPlayer.exe [影片檔或資料夾]
 | `src/mpv.rs` | libmpv 動態載入綁定 |
 | `src/settings.rs` | 設定檔 `%APPDATA%\AwayMPEG\AwayMPEG.ini` |
 
-「編輯模式」按鈕目前保留，尚未實作。
+## 編輯模式
+
+把同一資料夾的檔案分類到 1~6：按 1~6（或視窗下方按鈕）記錄目前的檔案，按「執行」才真正搬到對應名稱的子資料夾。
+
+- 在 1~6 的清單（或「全部」）對檔案按滑鼠右鍵選「取消」，該檔案就回到「原始路徑」清單。
+- 「編輯名稱」可修改 1~6 的名稱；後面的「開啟」取消打勾後，該分類不再接受新的記錄（已有的記錄保留，「執行」時仍會搬移）。
+- 每個資料夾最後編輯的檔案會記下來。沒有開啟任何檔案時按「編輯模式」，會接著上次的檔案繼續；用上方下拉選單切換資料夾也一樣。
 
 ## 檢查更新
 
 「說明 → 檢查更新」或「關於」視窗中的「檢查更新」按鈕，會向 GitHub 查詢本專案最新的 [Release](https://github.com/awaysu/AwayPlayer/releases)，與目前版本（`Cargo.toml` 的 `version`）比較；有新版本時可直接開啟下載頁面。程式啟動時也會在背景自動檢查（可在「偏好設定 → 一般」關閉），只有發現新版本時才會提示，全螢幕播放中不會打擾。
 
-發佈新版本時：先更新 `Cargo.toml` 的 `version`，再建立名稱為 `v<版本>`（例如 `v1.0.1`）的 GitHub Release，附上 `AwayVideoPlayer.exe`、`libmpv-2.dll`、`LICENSE` 與 `THIRD-PARTY.md`。
+發佈新版本時：先更新 `Cargo.toml` 的 `version`，再建立名稱為 `v<版本>`（例如 `v1.0.1`）的 GitHub Release，附上 `sh installer/build.sh` 產生的安裝檔與免安裝 zip（內含 `AwayVideoPlayer.exe`、`libmpv-2.dll`、`LICENSE` 與 `THIRD-PARTY.md`；需要 Inno Setup 6）。
 
 ## 作者與版權
 

@@ -1,6 +1,6 @@
 [package]
 name = "awayvideoplayer"
-version = "1.0.0"
+version = "1.1.0"
 authors = ["Awaysu"]
 description = "AwayMPEG Player - a 1997 Windows 95-style MPEG/VCD video player"
 repository = "https://github.com/awaysu/AwayPlayer"

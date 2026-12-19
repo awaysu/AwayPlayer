@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use crate::skin::Skin;
+use crate::util::parent_dir;
 
 #[derive(Clone)]
 pub struct Settings {
@@ -44,6 +45,10 @@ pub struct Settings {
     pub snap_folder: String,
     /// edit mode: folder names of the six categories
     pub edit_names: [String; 6],
+    /// edit mode: categories that accept new records
+    pub edit_on: [bool; 6],
+    /// edit mode: file to continue with, one per folder, most recent first
+    pub edit_last: Vec<String>,
     /// folders of recently played files (edit mode drop-down)
     pub recent_dirs: Vec<String>,
     /// super resolution upscaling (this session only: never saved, starts off)
@@ -89,6 +94,8 @@ impl Default for Settings {
             playlist_pin: false,
             snap_folder: String::new(),
             edit_names: std::array::from_fn(|i| (i + 1).to_string()),
+            edit_on: [true; 6],
+            edit_last: Vec::new(),
             recent_dirs: Vec::new(),
             super_res: false,
         }
@@ -119,6 +126,7 @@ impl Settings {
         let mut win = [None; 4];
         let mut recent: Vec<(usize, String)> = Vec::new();
         let mut recent_dirs: Vec<(usize, String)> = Vec::new();
+        let mut edit_last: Vec<(usize, String)> = Vec::new();
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             let (k, v) = (k.trim(), v.trim());
@@ -162,6 +170,16 @@ impl Settings {
                                 s.edit_names[i - 1] = v.to_string();
                             }
                         }
+                    } else if let Some(n) = k.strip_prefix("edit_on") {
+                        if let Ok(i @ 1..=6) = n.parse::<usize>() {
+                            s.edit_on[i - 1] = b(v);
+                        }
+                    } else if let Some(n) = k.strip_prefix("edit_last") {
+                        if let Ok(i) = n.parse::<usize>() {
+                            if !v.is_empty() {
+                                edit_last.push((i, v.to_string()));
+                            }
+                        }
                     } else if let Some(n) = k.strip_prefix("recent_dir") {
                         if let Ok(i) = n.parse::<usize>() {
                             if !v.is_empty() {
@@ -187,6 +205,8 @@ impl Settings {
         s.recent = recent.into_iter().map(|r| r.1).take(10).collect();
         recent_dirs.sort_by_key(|r| r.0);
         s.recent_dirs = recent_dirs.into_iter().map(|r| r.1).take(RECENT_DIRS).collect();
+        edit_last.sort_by_key(|r| r.0);
+        s.edit_last = edit_last.into_iter().map(|r| r.1).take(RECENT_DIRS).collect();
         if !s.remember_volume {
             s.volume = 80;
         }
@@ -242,6 +262,12 @@ impl Settings {
         for (i, n) in self.edit_names.iter().enumerate() {
             kv(&format!("edit_name{}", i + 1), n);
         }
+        for (i, on) in self.edit_on.iter().enumerate() {
+            kv(&format!("edit_on{}", i + 1), bl(*on));
+        }
+        for (i, r) in self.edit_last.iter().enumerate() {
+            kv(&format!("edit_last{i}"), r);
+        }
         for (i, r) in self.recent_dirs.iter().enumerate() {
             kv(&format!("recent_dir{i}"), r);
         }
@@ -257,9 +283,38 @@ impl Settings {
         self.recent_dirs.truncate(RECENT_DIRS);
     }
 
+    /// Remember where edit mode is in the folder of `p`.
+    pub fn set_edit_last(&mut self, p: &str) {
+        let dir = parent_dir(p);
+        self.edit_last.retain(|r| !parent_dir(r).eq_ignore_ascii_case(&dir));
+        self.edit_last.insert(0, p.to_string());
+        self.edit_last.truncate(RECENT_DIRS);
+    }
+
+    /// The file edit mode was at in a folder.
+    pub fn edit_last_in(&self, dir: &str) -> Option<&String> {
+        self.edit_last.iter().find(|r| parent_dir(r).eq_ignore_ascii_case(dir))
+    }
+
     pub fn add_recent(&mut self, p: &str) {
         self.recent.retain(|r| !r.eq_ignore_ascii_case(p));
         self.recent.insert(0, p.to_string());
         self.recent.truncate(10);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_last_keeps_one_file_per_folder() {
+        let mut s = Settings::default();
+        s.set_edit_last("C:\\a\\1.mp4");
+        s.set_edit_last("C:\\b\\1.mp4");
+        s.set_edit_last("c:\\A\\2.mp4");
+        assert_eq!(s.edit_last, ["c:\\A\\2.mp4", "C:\\b\\1.mp4"]);
+        assert_eq!(s.edit_last_in("C:\\a").unwrap(), "c:\\A\\2.mp4");
+        assert!(s.edit_last_in("C:\\c").is_none());
     }
 }
