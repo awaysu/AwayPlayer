@@ -31,15 +31,22 @@ AwayMPEG Player（執行檔 `AwayVideoPlayer.exe`）：Rust + 純 Win32 自繪�
 
 ## 授權與發佈
 
-- GPL-3.0-or-later。附帶的 libmpv 視為 GPL 版本，所以整個程式採 GPL；第三方元件列在 `THIRD-PARTY.md`，新增元件要補上。
-- 發佈檔要含 `AwayVideoPlayer.exe`、`libmpv-2.dll`、`LICENSE`、`THIRD-PARTY.md`。
+- 使用者的共通規則：PC 程式與執行檔名稱以 `Away` 開頭，手機 App（Android／iPhone）以 `aw` 開頭；「關於」要有作者 Awaysu、授權與第三方宣告、檢查更新按鈕；能用 MIT 就用 MIT。
+- 版本從 1.0.0 起，**每次有更改就把第三位加 1**，到 100 時第二位進 1（1.0.99 → 1.1.0）：`sh installer/bump.sh`。
+- 自己的程式碼是 MIT（`LICENSE`）。附帶的 libmpv 含 x264、x265，是 GPL（`LICENSE-GPL-3.0.txt`），不能宣告成 MIT。第三方元件列在 `THIRD-PARTY.md`，新增元件要補上並檢查授權。
+- 發佈檔要含 `AwayVideoPlayer.exe`、`libmpv-2.dll`、`LICENSE`、`LICENSE-GPL-3.0.txt`、`THIRD-PARTY.md`。
 - 打包：`sh installer/build.sh` → `target/dist/` 的安裝檔與免安裝 zip，用憑證存放區的 `CN=Awaysu` 簽章。
 - 網站頁面 `https://www.awaysu.cc/software/awayplayer`（代號 `awayplayer`），上傳方式見 `awaysu/software-web` 的 `readme_for_program.txt`；密碼絕不印出、不進版控。
 - 安裝檔與 zip 只上傳到網站，不附在 GitHub Release；Release 仍要建立，說明連到網站下載頁。
-- 版本號在 `Cargo.toml`，Release 的 tag 為 `v<版本>`（程式的檢查更新靠它）。
+- 版本號在 `Cargo.toml`，Release 的 tag 為 `v<版本>`。檢查更新從 1.1.1 起查網站的 `api.php?action=check_update`；1.1.0 以前查 GitHub Release，所以 Release 還是要建立。
 - 推送、發 Release 前先問使用者。
 
 ## 變更記錄
+
+### 1.1.1（2026-12-20）
+
+- 檢查更新改查網站，下載按鈕開啟網站頁面。
+- 自己的程式碼改為 MIT 授權；「關於」加上第三方宣告。
 
 ### 1.1.0（2026-12-19）
 

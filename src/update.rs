@@ -1,5 +1,5 @@
-//! Check for updates: asks GitHub for the latest release of the project and compares
-//! its tag with this build's version. The request runs on a worker thread; the result
+//! Check for updates: asks the download site for the latest version and compares it with
+//! this build's version. The request runs on a worker thread; the result
 //! comes back to the main window as WM_UPDATE.
 
 use std::ptr::{null, null_mut};
@@ -15,12 +15,15 @@ use crate::i18n::tr;
 use crate::icons;
 use crate::util::*;
 
-pub const REPO: &str = "awaysu/AwayPlayer";
+const SITE: &str = "www.awaysu.cc";
+const SITE_API: &str = "/software/api.php?action=check_update&app=awayplayer&platform=windows";
+/// download page
+pub const PAGE_URL: &str = "https://www.awaysu.cc/software/awayplayer";
 pub const REPO_URL: &str = "https://github.com/awaysu/AwayPlayer";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub enum Outcome {
-    /// a newer release: its tag
+    /// a newer version: its number
     Newer(String),
     UpToDate,
     Failed(String),
@@ -30,7 +33,7 @@ pub enum Outcome {
 pub fn check(manual: bool) {
     let hwnd = app().hwnd as usize;
     std::thread::spawn(move || {
-        let out = match fetch_latest_tag() {
+        let out = match fetch_latest() {
             Ok(Some(tag)) if newer(&tag, VERSION) => Outcome::Newer(tag),
             Ok(_) => Outcome::UpToDate,
             Err(e) => Outcome::Failed(e),
@@ -63,19 +66,19 @@ fn newer(tag: &str, cur: &str) -> bool {
     false
 }
 
-/// Ok(None): the repository has no release yet.
-fn fetch_latest_tag() -> Result<Option<String>, String> {
+/// Ok(None): the site does not offer this program.
+fn fetch_latest() -> Result<Option<String>, String> {
     unsafe {
         let ses = WinHttpOpen(wz(&format!("AwayMPEG-Player/{VERSION}")).as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0);
         if ses.is_null() {
             return Err(format!("WinHttpOpen {}", GetLastError()));
         }
         WinHttpSetTimeouts(ses, 10000, 10000, 10000, 15000);
-        let con = WinHttpConnect(ses, wz("api.github.com").as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0);
+        let con = WinHttpConnect(ses, wz(SITE).as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0);
         let req = if con.is_null() {
             null_mut()
         } else {
-            let path = format!("/repos/{REPO}/releases/latest");
+            let path = format!("{SITE_API}&version={VERSION}");
             WinHttpOpenRequest(con, wz("GET").as_ptr(), wz(&path).as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE)
         };
         let close = || {
@@ -92,12 +95,12 @@ fn fetch_latest_tag() -> Result<Option<String>, String> {
             close();
             return Err(format!("WinHttpOpenRequest {e}"));
         }
-        let hdr = wz("Accept: application/vnd.github+json\r\n");
+        let hdr = wz("Accept: application/json\r\n");
         WinHttpAddRequestHeaders(req, hdr.as_ptr(), u32::MAX, WINHTTP_ADDREQ_FLAG_ADD);
         if WinHttpSendRequest(req, null(), 0, null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(req, null_mut()) == 0 {
             let e = GetLastError();
             close();
-            return Err(if crate::i18n::zh() { format!("無法連線到 GitHub（錯誤碼 {e}）。") } else { format!("Could not connect to GitHub (error {e}).") });
+            return Err(if crate::i18n::zh() { format!("無法連線到 {SITE}（錯誤碼 {e}）。") } else { format!("Could not connect to {SITE} (error {e}).") });
         }
         let mut status: u32 = 0;
         let mut len = 4u32;
@@ -118,14 +121,17 @@ fn fetch_latest_tag() -> Result<Option<String>, String> {
         match status {
             200 => {}
             404 => return Ok(None),
-            s => return Err(format!("GitHub HTTP {s}")),
+            s => return Err(format!("{SITE} HTTP {s}")),
         }
         let text = String::from_utf8_lossy(&body);
-        Ok(json_str(&text, "tag_name"))
+        match json_str(&text, "latest_version") {
+            Some(v) => Ok(Some(v)),
+            None => Err(tr("The site sent an unexpected reply.", "網站回應的內容不正確。").into()),
+        }
     }
 }
 
-/// The string value of the first `"key": "..."` in a JSON text (enough for tag_name).
+/// The string value of the first `"key": "..."` in a JSON text (enough for latest_version).
 fn json_str(text: &str, key: &str) -> Option<String> {
     let pat = format!("\"{key}\"");
     let i = text.find(&pat)? + pat.len();
@@ -175,7 +181,7 @@ pub unsafe fn on_result(wp: WPARAM, lp: LPARAM) {
             let r = dialog::run_modal(a.hwnd, d);
             app().modal -= 1;
             if r.result == GO {
-                open_url(&format!("{REPO_URL}/releases/tag/{tag}"));
+                open_url(PAGE_URL);
             }
         }
         Outcome::UpToDate if manual => {
@@ -208,9 +214,9 @@ mod tests {
     }
 
     #[test]
-    fn tag_from_json() {
-        let j = r#"{"url":"x","html_url":"https://github.com/a/b/releases/tag/v1.1.0","tag_name": "v1.1.0","name":"x"}"#;
-        assert_eq!(json_str(j, "tag_name").as_deref(), Some("v1.1.0"));
-        assert_eq!(json_str("{}", "tag_name"), None);
+    fn version_from_json() {
+        let j = r#"{ "ok": true, "app": "awayplayer", "latest_version": "1.1.1", "downloads": [{"version": "1.0.0"}] }"#;
+        assert_eq!(json_str(j, "latest_version").as_deref(), Some("1.1.1"));
+        assert_eq!(json_str("{}", "latest_version"), None);
     }
 }

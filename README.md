@@ -90,9 +90,9 @@ target\release\AwayVideoPlayer.exe [影片檔或資料夾]
 
 ## 檢查更新
 
-「說明 → 檢查更新」或「關於」視窗中的「檢查更新」按鈕，會向 GitHub 查詢本專案最新的 [Release](https://github.com/awaysu/AwayPlayer/releases)，與目前版本（`Cargo.toml` 的 `version`）比較；有新版本時可直接開啟下載頁面。程式啟動時也會在背景自動檢查（可在「偏好設定 → 一般」關閉），只有發現新版本時才會提示，全螢幕播放中不會打擾。
+「說明 → 檢查更新」或「關於」視窗中的「檢查更新」按鈕，會向[軟體下載網站](https://www.awaysu.cc/software/awayplayer)查詢最新版本，與目前版本（`Cargo.toml` 的 `version`）比較；有新版本時可直接開啟下載頁面。程式啟動時也會在背景自動檢查（可在「偏好設定 → 一般」關閉），只有發現新版本時才會提示，全螢幕播放中不會打擾。
 
-發佈新版本時：先更新 `Cargo.toml` 的 `version`，再建立名稱為 `v<版本>`（例如 `v1.0.1`）的 GitHub Release（不附檔案，說明連到[網站下載頁](https://www.awaysu.cc/software/awayplayer)）。`sh installer/build.sh` 產生的安裝檔與免安裝 zip 只上傳到網站（內含 `AwayVideoPlayer.exe`、`libmpv-2.dll`、`LICENSE` 與 `THIRD-PARTY.md`；需要 Inno Setup 6）。
+發佈新版本時：先執行 `sh installer/bump.sh` 把版本第三位加 1（1.0.99 的下一版是 1.1.0），再建立名稱為 `v<版本>`（例如 `v1.0.1`）的 GitHub Release（不附檔案，說明連到[網站下載頁](https://www.awaysu.cc/software/awayplayer)）。`sh installer/build.sh` 產生的安裝檔與免安裝 zip 只上傳到網站（內含 `AwayVideoPlayer.exe`、`libmpv-2.dll`、`LICENSE`、`LICENSE-GPL-3.0.txt` 與 `THIRD-PARTY.md`；需要 Inno Setup 6）。
 
 ## 作者與版權
 
@@ -100,6 +100,6 @@ target\release\AwayVideoPlayer.exe [影片檔或資料夾]
 
 Copyright © 2026 Awaysu
 
-本程式是自由軟體，以 [GNU GPL 第 3 版](LICENSE)（或任何更新版本）授權，不附任何擔保。
+本程式的原始碼以 [MIT](LICENSE) 授權。附帶的 `libmpv-2.dll` 內含 GPL 元件，以 [GNU GPL](LICENSE-GPL-3.0.txt) 授權；和它一起散布時，整份套件要遵守 GPL。
 
-使用到的第三方元件與原始碼位置見 [THIRD-PARTY.md](THIRD-PARTY.md)。發佈執行檔時，請把 `LICENSE` 與 `THIRD-PARTY.md` 一起放進壓縮檔。
+使用到的第三方元件與原始碼位置見 [THIRD-PARTY.md](THIRD-PARTY.md)。發佈執行檔時，請把 `LICENSE`、`LICENSE-GPL-3.0.txt` 與 `THIRD-PARTY.md` 一起放進壓縮檔。

@@ -24,7 +24,7 @@ sign() {
 
 cargo build --release
 rm -rf "$STAGE" && mkdir -p "$STAGE" "$DIST"
-cp target/release/AwayVideoPlayer.exe lib/libmpv-2.dll LICENSE README.md THIRD-PARTY.md "$STAGE/"
+cp target/release/AwayVideoPlayer.exe lib/libmpv-2.dll LICENSE LICENSE-GPL-3.0.txt README.md THIRD-PARTY.md "$STAGE/"
 sign "$STAGE/AwayVideoPlayer.exe"
 "$ISCC" /Q "/DMyAppVersion=$VERSION" "/DSourceDir=$(cygpath -wa "$STAGE")" "/DOutputDir=$(cygpath -wa "$DIST")" installer/AwayPlayer.iss
 sign "$SETUP"

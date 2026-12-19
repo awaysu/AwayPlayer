@@ -8,4 +8,9 @@
 | windows-sys | Windows API 宣告 | MIT 或 Apache 2.0 | <https://github.com/microsoft/windows-rs> |
 | Material Icons（`assets/icons/`） | 「淺藍」外觀的圖示 | Apache 2.0 | <https://github.com/google/material-design-icons> |
 
-`libmpv-2.dll` 未經修改。AwayMPEG Player 本身以 GNU GPL 第 3 版授權，全文見 `LICENSE`。
+| serde、toml、winnow、winresource 等 | 只在編譯時使用 | MIT 或 Apache 2.0 | <https://crates.io> |
+
+AwayMPEG Player 自己的程式碼以 MIT 授權，全文見 `LICENSE`。
+
+`libmpv-2.dll` 未經修改，內含 x264、x265 等 GPL 元件，所以這個檔案以 GNU GPL 授權（全文見 `LICENSE-GPL-3.0.txt`），不適用 MIT。
+把程式和它一起散布時，整份套件要遵守 GPL：附上授權全文，並讓取得的人能拿到對應的原始碼。

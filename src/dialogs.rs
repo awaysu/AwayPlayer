@@ -155,19 +155,27 @@ pub fn about() {
     unsafe {
         const GITHUB: u32 = 10;
         const UPDATE: u32 = 11;
-        let mut d = Dialog::new(tr("About AwayMPEG Player", "關於 AwayMPEG Player"), 360, 214);
+        let mut d = Dialog::new(tr("About AwayMPEG Player", "關於 AwayMPEG Player"), 360, 252);
         d.pixmap(icons::APP, 2, 14, 14);
         d.label(0, "AwayMPEG Player", 64, 14, 280, 16);
         d.label(0, &format!("{} {}", tr("Version", "版本"), crate::update::VERSION), 64, 32, 280, 16);
         d.label(0, tr("Author: Awaysu", "作者：Awaysu"), 64, 50, 280, 16);
-        d.label(0, tr("Copyright © 2026 Awaysu. License: GNU GPL v3", "Copyright © 2026 Awaysu　授權：GNU GPL v3"), 64, 68, 290, 16);
+        d.label(0, tr("Copyright © 2026 Awaysu. License: MIT", "Copyright © 2026 Awaysu　授權：MIT"), 64, 68, 290, 16);
         d.label(0, crate::update::REPO_URL, 64, 86, 280, 16);
         d.label(0, tr("Retro MPEG / VCD style media player.", "復古 MPEG / VCD 風格媒體播放器。"), 64, 110, 280, 16);
         d.label(0, tr("Playback engine: libmpv (FFmpeg)", "播放核心：libmpv (FFmpeg)"), 64, 128, 280, 16);
-        d.group("", 10, 150, 340, 4);
-        d.button(GITHUB, "&GitHub...", 10, 164, 84, 23, false);
-        d.button(UPDATE, tr("Check for &Updates...", "檢查更新(&U)..."), 100, 164, 120, 23, false);
-        d.button(ID_OK, tr("OK", "確定"), 275, 164, 75, 23, true);
+        d.label(
+            0,
+            tr("libmpv is licensed under the GNU GPL; icons: Google Material Icons (Apache 2.0). See THIRD-PARTY.md.", "libmpv 以 GNU GPL 授權；圖示為 Google Material Icons（Apache 2.0）。詳見 THIRD-PARTY.md。"),
+            64,
+            146,
+            286,
+            34,
+        );
+        d.group("", 10, 188, 340, 4);
+        d.button(GITHUB, "&GitHub...", 10, 202, 84, 23, false);
+        d.button(UPDATE, tr("Check for &Updates...", "檢查更新(&U)..."), 100, 202, 120, 23, false);
+        d.button(ID_OK, tr("OK", "確定"), 275, 202, 75, 23, true);
         d.on(|d, e| match e {
             Ev::Click(GITHUB) => crate::update::open_url(crate::update::REPO_URL),
             Ev::Click(UPDATE) => crate::update::check(true),
