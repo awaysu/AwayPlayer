@@ -92,7 +92,7 @@ target\release\AwayVideoPlayer.exe [影片檔或資料夾]
 
 「說明 → 檢查更新」或「關於」視窗中的「檢查更新」按鈕，會向 GitHub 查詢本專案最新的 [Release](https://github.com/awaysu/AwayPlayer/releases)，與目前版本（`Cargo.toml` 的 `version`）比較；有新版本時可直接開啟下載頁面。程式啟動時也會在背景自動檢查（可在「偏好設定 → 一般」關閉），只有發現新版本時才會提示，全螢幕播放中不會打擾。
 
-發佈新版本時：先更新 `Cargo.toml` 的 `version`，再建立名稱為 `v<版本>`（例如 `v1.0.1`）的 GitHub Release，附上 `sh installer/build.sh` 產生的安裝檔與免安裝 zip（內含 `AwayVideoPlayer.exe`、`libmpv-2.dll`、`LICENSE` 與 `THIRD-PARTY.md`；需要 Inno Setup 6）。
+發佈新版本時：先更新 `Cargo.toml` 的 `version`，再建立名稱為 `v<版本>`（例如 `v1.0.1`）的 GitHub Release（不附檔案，說明連到[網站下載頁](https://www.awaysu.cc/software/awayplayer)）。`sh installer/build.sh` 產生的安裝檔與免安裝 zip 只上傳到網站（內含 `AwayVideoPlayer.exe`、`libmpv-2.dll`、`LICENSE` 與 `THIRD-PARTY.md`；需要 Inno Setup 6）。
 
 ## 作者與版權
 

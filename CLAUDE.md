@@ -35,6 +35,7 @@ AwayMPEG Player（執行檔 `AwayVideoPlayer.exe`）：Rust + 純 Win32 自繪�
 - 發佈檔要含 `AwayVideoPlayer.exe`、`libmpv-2.dll`、`LICENSE`、`THIRD-PARTY.md`。
 - 打包：`sh installer/build.sh` → `target/dist/` 的安裝檔與免安裝 zip，用憑證存放區的 `CN=Awaysu` 簽章。
 - 網站頁面 `https://www.awaysu.cc/software/awayplayer`（代號 `awayplayer`），上傳方式見 `awaysu/software-web` 的 `readme_for_program.txt`；密碼絕不印出、不進版控。
+- 安裝檔與 zip 只上傳到網站，不附在 GitHub Release；Release 仍要建立，說明連到網站下載頁。
 - 版本號在 `Cargo.toml`，Release 的 tag 為 `v<版本>`（程式的檢查更新靠它）。
 - 推送、發 Release 前先問使用者。
 
